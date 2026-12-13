@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+:root {
+  --gt-bg: #f8fafc;
+  --gt-surface: #ffffff;
+  --gt-surface-muted: #eff6ff;
+  --gt-border: #cbd5e1;
+  --gt-text: #0f172a;
+  --gt-text-muted: #475569;
+  --gt-primary: #0284c7;
+  --gt-primary-dark: #0369a1;
+  --gt-accent: #0d9488;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--gt-bg);
+  color: var(--gt-text);
+  font-family: 'Plus Jakarta Sans', 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  overflow-x: hidden;
+}
+
+/* Large Text accessibility setting */
+html.a11y-large-text {
+  font-size: 18px;
+}
+
+@media (min-width: 768px) {
+  html.a11y-large-text {
+    font-size: 19px;
+  }
+}
+
+/* Reduced Motion accessibility setting */
+html.a11y-reduced-motion *,
+html.a11y-reduced-motion *::before,
+html.a11y-reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* High Contrast accessibility setting */
+html.a11y-high-contrast body {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+html.a11y-high-contrast .gt-card {
+  background-color: #ffffff !important;
+  border-color: #000000 !important;
+  border-width: 2px !important;
+  color: #000000 !important;
+  box-shadow: none !important;
+}
+
+html.a11y-high-contrast .gt-surface-soft {
+  background-color: #f1f5f9 !important;
+  border-color: #0f172a !important;
+  border-width: 2px !important;
+}
+
+html.a11y-high-contrast .gt-text-muted {
+  color: #0f172a !important;
+}
+
+html.a11y-high-contrast .gt-btn-primary {
+  background-color: #003d7a !important;
+  color: #ffffff !important;
+  border: 2px solid #000000 !important;
+}
+
+html.a11y-high-contrast .gt-btn-secondary {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+}
+
+/* Accessible focus outlines */
+:focus-visible {
+  outline: 3px solid #0284c7;
+  outline-offset: 2px;
+}
+
+html.a11y-high-contrast :focus-visible {
+  outline: 3px solid #000000;
+  outline-offset: 3px;
+}
+
+/* Custom utility classes for subtle camera pulse */
+@keyframes gt-pulse-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.8;
+  }
+  70% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+.gt-live-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  animation: gt-pulse-ring 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
