@@ -11,7 +11,12 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react';
-import { GESTURES } from '../data/gestures';
+import {
+  CATEGORY_LABELS,
+  CATEGORY_ORDER,
+  getCategoryCounts,
+} from '../data/gestures';
+import { getActiveGestures } from '../services/gestureRegistry';
 import {
   GestureIllustration,
   HeroGestureIllustration,
@@ -29,7 +34,7 @@ const HOW_IT_WORKS_STEPS = [
     step: '02',
     title: 'Show a Hand Gesture',
     description:
-      'Hold one of the 8 intuitive gestures—such as Thumbs Up, Open Palm, OK Sign, or a Wave—in front of the lens.',
+      'Perform one of our verified static or dynamic gestures—such as Thumbs Up, Open Palm, Need Water, Help Me, or a Wave—in front of the lens.',
     icon: Sparkles,
   },
   {
@@ -88,6 +93,10 @@ const MAIN_FEATURES = [
 ];
 
 export function HomePage() {
+  const activeGestures = getActiveGestures();
+  const coreGestures = activeGestures.filter((g) => g.isCoreLegacy);
+  const categoryCounts = getCategoryCounts(activeGestures);
+
   return (
     <div className="space-y-20 pb-16">
       {/* Hero Section */}
@@ -143,7 +152,7 @@ export function HomePage() {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-teal-600" aria-hidden="true" />
-                8 everyday gestures
+                {activeGestures.length} verified gestures ({CATEGORY_ORDER.length} categories)
               </span>
             </div>
           </div>
@@ -196,24 +205,42 @@ export function HomePage() {
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <h2 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
-              8 Supported Communication Gestures
+              {activeGestures.length} Verified Communication Gestures
             </h2>
             <p className="gt-text-muted mt-2 max-w-2xl text-base text-slate-600">
-              Application-defined gesture shortcuts engineered for clear, dependable
-              everyday responses without requiring full sign-language fluency.
+              Preserving our 8 core everyday gestures while expanding into everyday
+              needs, assistance, directions, and emergency communication.
             </p>
           </div>
           <Link
             to="/gestures"
             className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-bold text-sky-700 hover:underline"
           >
-            Open Gesture Library &amp; Practice Mode
+            Explore All {activeGestures.length} Gestures &amp; Practice Mode
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
 
-        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {GESTURES.map((g) => (
+        {/* Category breakdown pills */}
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {CATEGORY_ORDER.map((cat) => (
+            <Link
+              key={cat}
+              to="/gestures"
+              className="gt-card rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs transition hover:border-sky-300"
+            >
+              <span className="block text-xs font-bold text-slate-500">
+                {CATEGORY_LABELS[cat]}
+              </span>
+              <span className="mt-0.5 block text-xl font-extrabold text-sky-800">
+                {categoryCounts[cat]} gestures
+              </span>
+            </Link>
+          ))}
+        </div>
+
+        <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {coreGestures.map((g) => (
             <div
               key={g.id}
               className="gt-card flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-sky-300 hover:shadow-md"
@@ -228,7 +255,13 @@ export function HomePage() {
                   </span>
                 </div>
                 <div className="my-4 flex justify-center">
-                  <GestureIllustration gestureId={g.id} className="h-24 w-24" />
+                  <GestureIllustration
+                    gestureId={g.id}
+                    illustrationId={g.illustrationId}
+                    customIllustrationUrl={g.customIllustrationUrl}
+                    symbol={g.symbol}
+                    className="h-24 w-24"
+                  />
                 </div>
                 <h3 className="text-base font-extrabold text-slate-900">{g.name}</h3>
                 <p className="mt-0.5 text-xs font-semibold text-teal-700">{g.meaning}</p>

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { GestureStabilizer } from '../cv/stabilizer';
 import {
+  makeClosedFistLandmarks,
   makeOpenPalmLandmarks,
   makeStaticGestureLandmarks,
-  makeUncertainPeaceSignLandmarks,
+  makeUnsupportedHandLandmarks,
 } from './landmarksFixtures';
 
 describe('GestureStabilizer — Stability, Cooldown, Multi-Hand & Edge Guards', () => {
@@ -15,14 +16,12 @@ describe('GestureStabilizer — Stability, Cooldown, Multi-Hand & Edge Guards', 
     });
     const thumbsUp = makeStaticGestureLandmarks('thumbs_up');
 
-    // First 4 frames (< 300ms / < 5 frames) should stabilize without confirming
     for (let i = 0; i < 4; i++) {
       const state = stabilizer.processHands([thumbsUp], i * 80);
       expect(state.status).toBe('stabilizing');
       expect(state.shouldSpeakAndSave).toBe(false);
     }
 
-    // 5th frame at 320ms confirms THUMBS UP
     const confirmed = stabilizer.processHands([thumbsUp], 320);
     expect(confirmed.status).toBe('confirmed');
     expect(confirmed.confirmedGesture?.id).toBe('thumbs_up');
@@ -30,7 +29,6 @@ describe('GestureStabilizer — Stability, Cooldown, Multi-Hand & Edge Guards', 
     expect(confirmed.confirmedGesture?.symbol).toBe('👍');
     expect(confirmed.shouldSpeakAndSave).toBe(true);
 
-    // Continuing to hold the exact same gesture must NOT repeat speech or history saves
     const held1 = stabilizer.processHands([thumbsUp], 400);
     const held2 = stabilizer.processHands([thumbsUp], 3000);
     expect(held1.status).toBe('cooldown');
@@ -47,7 +45,6 @@ describe('GestureStabilizer — Stability, Cooldown, Multi-Hand & Edge Guards', 
     });
     const fist = makeStaticGestureLandmarks('closed_fist');
 
-    // Confirm once (frames 0..2 stabilize at 0, 70, 140ms; frame 3 at 210ms confirms)
     for (let i = 0; i < 3; i++) {
       expect(stabilizer.processHands([fist], i * 70).shouldSpeakAndSave).toBe(
         false,
@@ -55,11 +52,9 @@ describe('GestureStabilizer — Stability, Cooldown, Multi-Hand & Edge Guards', 
     }
     expect(stabilizer.processHands([fist], 210).shouldSpeakAndSave).toBe(true);
 
-    // Lower hand for 450ms and wait beyond cooldown
     expect(stabilizer.processHands([], 400).status).toBe('no_hand');
     expect(stabilizer.processHands([], 850).status).toBe('no_hand');
 
-    // Show fist again after 1200ms
     for (let i = 0; i < 3; i++) {
       expect(
         stabilizer.processHands([fist], 1200 + i * 70).shouldSpeakAndSave,
@@ -93,6 +88,27 @@ describe('GestureStabilizer — Stability, Cooldown, Multi-Hand & Edge Guards', 
     expect(confirmedIds).toEqual(['raised_hand']);
   });
 
+  it('confirms Emergency SOS pulse without triggering Open Palm or Closed Fist first', () => {
+    const stabilizer = new GestureStabilizer({
+      requiredStableFrames: 6,
+      requiredStableDurationMs: 400,
+    });
+
+    const open = makeOpenPalmLandmarks();
+    const fist = makeClosedFistLandmarks();
+    const seq = [open, open, fist, fist, open, open, fist, fist, open, open];
+    const confirmedIds: string[] = [];
+
+    seq.forEach((lm, idx) => {
+      const state = stabilizer.processHands([lm], idx * 130);
+      if (state.shouldSpeakAndSave && state.confirmedGesture) {
+        confirmedIds.push(state.confirmedGesture.id);
+      }
+    });
+
+    expect(confirmedIds).toEqual(['emergency_sos']);
+  });
+
   it('blocks confirmation and warns clearly when multiple hands are present', () => {
     const stabilizer = new GestureStabilizer();
     const handA = makeStaticGestureLandmarks('ok_sign');
@@ -107,7 +123,7 @@ describe('GestureStabilizer — Stability, Cooldown, Multi-Hand & Edge Guards', 
 
   it('reports unknown gesture message after grace period without speaking or saving', () => {
     const stabilizer = new GestureStabilizer({ unknownGraceMs: 300 });
-    const unknownPose = makeUncertainPeaceSignLandmarks();
+    const unknownPose = makeUnsupportedHandLandmarks();
 
     const early = stabilizer.processHands([unknownPose], 100);
     expect(early.shouldSpeakAndSave).toBe(false);

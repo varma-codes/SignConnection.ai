@@ -42,6 +42,11 @@ export function Footer() {
                 </Link>
               </li>
               <li>
+                <Link to="/admin" className="text-slate-600 hover:text-sky-700">
+                  Manage Gestures
+                </Link>
+              </li>
+              <li>
                 <Link to="/about" className="text-slate-600 hover:text-sky-700">
                   About &amp; Privacy
                 </Link>

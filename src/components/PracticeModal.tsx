@@ -4,12 +4,14 @@ import {
   CheckCircle2,
   Hand,
   RefreshCw,
+  RotateCcw,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { GestureStabilizer } from '../cv/stabilizer';
 import { drawHandLandmarks } from '../cv/landmarkRenderer';
+import { getActiveGestures } from '../services/gestureRegistry';
 import { useCamera } from '../hooks/useCamera';
 import { detectHandsOnVideoFrame, getHandLandmarker } from '../services/mediapipe';
 import { useSpeech } from '../context/SpeechContext';
@@ -20,9 +22,48 @@ import { StatusBadge } from './StatusBadge';
 interface PracticeModalProps {
   gesture: GestureDefinition | null;
   onClose: () => void;
+  onLiveVerified?: (gesture: GestureDefinition, confidence: number) => void;
 }
 
-export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
+function getDisambiguationHint(
+  target: GestureDefinition,
+  detected: GestureDefinition,
+): string {
+  if (target.id === 'raised_hand' && detected.id === 'open_palm') {
+    return 'Detected OPEN PALM (stationary). Wave side to side to trigger RAISED HAND (Hello)!';
+  }
+  if (target.id === 'open_palm' && detected.id === 'raised_hand') {
+    return 'Detected waving motion (Hello). Hold your hand completely still to trigger OPEN PALM (Stop)!';
+  }
+  if (target.id === 'l_water' && detected.id === 'index_up') {
+    return 'Detected INDEX FINGER UP. Stretch your thumb out sideways to form an L-shape!';
+  }
+  if (target.id === 'index_up' && detected.id === 'l_water') {
+    return 'Detected L-SHAPE. Tuck your thumb gently across your palm for INDEX FINGER UP!';
+  }
+  if (target.id === 'four_break' && detected.id === 'open_palm') {
+    return 'Detected OPEN PALM. Tuck your thumb firmly across the center of your palm for FOUR FINGERS!';
+  }
+  if (target.id === 'pinky_outside' && detected.id === 'shaka') {
+    return 'Detected SHAKA. Tuck your thumb into your palm and keep only your pinky up!';
+  }
+  if (target.id === 'ily_help' && detected.id === 'horns_alert') {
+    return 'Detected TWO-EDGE ALERT (thumb tucked). Stretch your thumb outward for HELP ME!';
+  }
+  if (target.id === 'horns_alert' && detected.id === 'ily_help') {
+    return 'Detected HELP ME (thumb extended). Tuck your thumb across your palm for CALL FOR HELP!';
+  }
+  if (target.id === 'emergency_sos' && (detected.id === 'open_palm' || detected.id === 'closed_fist')) {
+    return `Detected static ${detected.name}. Open and close your hand rapidly twice to trigger EMERGENCY PULSE!`;
+  }
+  return `Currently seeing ${detected.name}. Adjust your hand position for ${target.name}.`;
+}
+
+export function PracticeModal({
+  gesture,
+  onClose,
+  onLiveVerified,
+}: PracticeModalProps) {
   const {
     videoRef,
     status: cameraStatus,
@@ -47,7 +88,9 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
 
   const [matchedSuccess, setMatchedSuccess] = useState(false);
   const [successCount, setSuccessCount] = useState(0);
+  const [attemptCount, setAttemptCount] = useState(0);
   const [confidencePct, setConfidencePct] = useState(0);
+  const [stabilityPct, setStabilityPct] = useState(0);
   const [feedbackText, setFeedbackText] = useState(
     'Allow camera access to begin practicing.',
   );
@@ -55,13 +98,18 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
 
   const speakEnabledRef = useRef(speakPracticeResult);
   speakEnabledRef.current = speakPracticeResult;
+  const onLiveVerifiedRef = useRef(onLiveVerified);
+  onLiveVerifiedRef.current = onLiveVerified;
 
   useEffect(() => {
     stabilizerRef.current.reset();
     setMatchedSuccess(false);
     setSuccessCount(0);
+    setAttemptCount(0);
     setConfidencePct(0);
+    setStabilityPct(0);
     setDetectedOther(null);
+    setFeedbackText('Allow camera access to begin practicing.');
   }, [gesture?.id]);
 
   useEffect(() => {
@@ -93,6 +141,15 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
         if (cancelled) return;
         setModelStatus('ready');
 
+        const activePool = getActiveGestures();
+        const practicePool = activePool.some((g) => g.id === gesture?.id)
+          ? activePool
+          : gesture
+            ? [...activePool, { ...gesture, active: true, testingStatus: 'verified' as const }]
+            : activePool;
+
+        let lastUnknownCounted = false;
+
         const loop = () => {
           if (cancelled) return;
           const video = videoRef.current;
@@ -114,20 +171,36 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
             const aspectRatio = video.videoWidth / Math.max(1, video.videoHeight);
             const stabilized = stabilizerRef.current.processHands(hands, now, {
               aspectRatio,
+              mirrored: isMirrored,
+              gestures: practicePool,
             });
 
+            setStabilityPct(Math.round(stabilized.stabilityProgress * 100));
+
             if (stabilized.status === 'no_hand') {
+              lastUnknownCounted = false;
               setFeedbackText('Show your hand clearly in front of the camera.');
               setDetectedOther(null);
               setConfidencePct(0);
             } else if (stabilized.status === 'multiple_hands') {
               setFeedbackText('Multiple hands detected. Show only one hand.');
               setDetectedOther(null);
-            } else if (stabilized.status === 'unknown') {
-              setFeedbackText('Gesture not recognized yet — check the guide on the left.');
+            } else if (
+              stabilized.status === 'unknown' ||
+              stabilized.status === 'ambiguous'
+            ) {
+              if (!lastUnknownCounted) {
+                lastUnknownCounted = true;
+                setAttemptCount((c) => c + 1);
+              }
+              setFeedbackText(
+                stabilized.message ||
+                  'Gesture not recognized yet — check the guide on the left.',
+              );
               setDetectedOther(null);
               setConfidencePct(Math.round(stabilized.confidence * 100));
             } else {
+              lastUnknownCounted = false;
               const activeCandidate =
                 stabilized.candidateGesture ?? stabilized.confirmedGesture;
 
@@ -140,9 +213,11 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
                   if (stabilized.shouldSpeakAndSave) {
                     setMatchedSuccess(true);
                     setSuccessCount((c) => c + 1);
+                    setAttemptCount((c) => c + 1);
                     setFeedbackText(
                       `Correct! ${gesture.name} recognized (${pct}% confidence).`,
                     );
+                    onLiveVerifiedRef.current?.(gesture, stabilized.confidence);
                     if (speakEnabledRef.current) {
                       speak(gesture.message, { unmuteIfMuted: true });
                     }
@@ -155,31 +230,13 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
                   } else {
                     setMatchedSuccess(true);
                     setFeedbackText(
-                      `Great! ${gesture.name} recognized. Lower your hand to practice another rep.`,
+                      `Great! ${gesture.name} recognized. Lower your hand to try another rep.`,
                     );
                   }
                 } else {
                   setDetectedOther(activeCandidate.name);
                   setConfidencePct(Math.round(stabilized.confidence * 100));
-                  if (
-                    gesture.id === 'raised_hand' &&
-                    activeCandidate.id === 'open_palm'
-                  ) {
-                    setFeedbackText(
-                      'Detected OPEN PALM (stationary). Wave side to side to trigger RAISED HAND (Hello)!',
-                    );
-                  } else if (
-                    gesture.id === 'open_palm' &&
-                    activeCandidate.id === 'raised_hand'
-                  ) {
-                    setFeedbackText(
-                      'Detected waving motion (Hello). Hold your hand still to trigger OPEN PALM (Stop)!',
-                    );
-                  } else {
-                    setFeedbackText(
-                      `Currently seeing ${activeCandidate.name}. Adjust your hand for ${gesture.name}.`,
-                    );
-                  }
+                  setFeedbackText(getDisambiguationHint(gesture, activeCandidate));
                 }
               }
             }
@@ -213,6 +270,15 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
     onClose();
   };
 
+  const handleRetry = () => {
+    stabilizerRef.current.reset();
+    setMatchedSuccess(false);
+    setDetectedOther(null);
+    setConfidencePct(0);
+    setStabilityPct(0);
+    setFeedbackText('Ready — perform the gesture in front of the camera.');
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-3 backdrop-blur-xs sm:p-6"
@@ -235,7 +301,7 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
                 Practice Mode: {gesture.name}
               </h2>
               <p className="gt-text-muted text-xs text-slate-600 sm:text-sm">
-                Target message: &ldquo;{gesture.message}&rdquo;
+                Target message: &ldquo;{gesture.message}&rdquo; • Not saved to communication history
               </p>
             </div>
           </div>
@@ -255,9 +321,18 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
           {/* Left guide column */}
           <div className="space-y-4 lg:col-span-2">
             <div className="gt-surface-soft flex flex-col items-center rounded-2xl border border-sky-100 bg-sky-50/60 p-4 text-center">
-              <GestureIllustration gestureId={gesture.id} className="h-28 w-28" />
+              <GestureIllustration
+                gestureId={gesture.id}
+                illustrationId={gesture.illustrationId}
+                customIllustrationUrl={gesture.customIllustrationUrl}
+                symbol={gesture.symbol}
+                className="h-28 w-28"
+              />
               <p className="mt-2 text-sm font-bold text-slate-900">{gesture.meaning}</p>
-              <p className="gt-text-muted mt-1 text-xs text-slate-600">
+              <p className="mt-1 text-xs font-medium text-teal-800">
+                {gesture.beginnerInstructions}
+              </p>
+              <p className="gt-text-muted mt-1.5 text-[11px] text-slate-500">
                 {gesture.recognitionLogicSummary}
               </p>
             </div>
@@ -329,9 +404,20 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
                     Verified {successCount} {successCount === 1 ? 'time' : 'times'}
                   </StatusBadge>
                 )}
+                {attemptCount > 0 && (
+                  <StatusBadge tone="neutral">Attempts: {attemptCount}</StatusBadge>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  className="gt-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Retry
+                </button>
                 {hasMultipleCameras && cameraStatus === 'active' && (
                   <button
                     type="button"
@@ -389,6 +475,16 @@ export function PracticeModal({ gesture, onClose }: PracticeModalProps) {
                   {modelError}
                 </div>
               )}
+            </div>
+
+            {/* Stability bar */}
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+              <div
+                className={`h-full rounded-full transition-all duration-150 ${
+                  matchedSuccess ? 'bg-emerald-500' : 'bg-sky-600'
+                }`}
+                style={{ width: `${stabilityPct}%` }}
+              />
             </div>
 
             {/* Live Practice Feedback Banner */}

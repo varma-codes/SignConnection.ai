@@ -8,6 +8,7 @@ import {
   Home,
   LogOut,
   Menu,
+  Settings2,
   ShieldCheck,
   User,
   X,
@@ -21,6 +22,7 @@ const NAV_ITEMS = [
   { to: '/live', label: 'Live Communication', icon: Camera },
   { to: '/gestures', label: 'Gesture Library', icon: BookOpen },
   { to: '/history', label: 'History', icon: History },
+  { to: '/admin', label: 'Manage', icon: Settings2 },
   { to: '/about', label: 'About & Privacy', icon: ShieldCheck },
 ];
 

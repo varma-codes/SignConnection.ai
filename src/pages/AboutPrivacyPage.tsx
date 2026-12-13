@@ -10,8 +10,10 @@ import {
   Smartphone,
   Volume2,
 } from 'lucide-react';
+import { getActiveGestures } from '../services/gestureRegistry';
 
 export function AboutPrivacyPage() {
+  const activeCount = getActiveGestures().length;
   return (
     <div className="mx-auto max-w-5xl space-y-10 px-4 py-8 sm:px-6 lg:px-8">
       {/* Header */}
@@ -173,8 +175,8 @@ export function AboutPrivacyPage() {
           </div>
           <ul className="gt-text-muted mt-4 space-y-2.5 text-sm text-slate-600">
             <li>
-              • Designed around <strong>8 application-defined gesture shortcuts</strong>,
-              not full ASL/BSL sign language translation.
+              • Designed around <strong>{activeCount} verified application-defined gestures</strong>{' '}
+              (static &amp; dynamic), not full ASL/BSL sign language translation.
             </li>
             <li>
               • Requires showing <strong>one hand clearly</strong> inside the camera frame

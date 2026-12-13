@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -20,7 +20,12 @@ import {
 } from 'lucide-react';
 import { GestureStabilizer } from '../cv/stabilizer';
 import { drawHandLandmarks } from '../cv/landmarkRenderer';
-import { GESTURES } from '../data/gestures';
+import { CATEGORY_LABELS, CATEGORY_ORDER } from '../data/gestures';
+import {
+  getActiveGestures,
+  markGestureRecentlyUsed,
+  REGISTRY_UPDATED_EVENT,
+} from '../services/gestureRegistry';
 import { useCamera } from '../hooks/useCamera';
 import { detectHandsOnVideoFrame, getHandLandmarker } from '../services/mediapipe';
 import {
@@ -33,6 +38,8 @@ import { useSpeech } from '../context/SpeechContext';
 import { StatusBadge } from '../components/StatusBadge';
 import type {
   CommunicationHistoryRecord,
+  GestureCategory,
+  GestureDefinition,
   ModelStatus,
   StabilizedRecognitionState,
 } from '../types/gesture';
@@ -89,6 +96,12 @@ export function LiveCommunicationPage() {
   const [recentMessages, setRecentMessages] = useState<CommunicationHistoryRecord[]>([]);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [speechNotice, setSpeechNotice] = useState<string | null>(null);
+  const [activeGestures, setActiveGestures] = useState<GestureDefinition[]>(() =>
+    getActiveGestures(),
+  );
+  const [quickRefCategory, setQuickRefCategory] = useState<'all' | GestureCategory>(
+    'basic',
+  );
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
   );
@@ -101,6 +114,8 @@ export function LiveCommunicationPage() {
   speakAutoRef.current = speakAuto;
   const userIdRef = useRef(user?.id ?? null);
   userIdRef.current = user?.id ?? null;
+  const activeGesturesRef = useRef(activeGestures);
+  activeGesturesRef.current = activeGestures;
 
   const refreshRecent = useCallback(async () => {
     const { records, warning } = await listHistory(user?.id ?? null);
@@ -111,8 +126,13 @@ export function LiveCommunicationPage() {
   useEffect(() => {
     void refreshRecent();
     const onUpdated = () => void refreshRecent();
+    const onRegistryUpdated = () => setActiveGestures(getActiveGestures());
     window.addEventListener(HISTORY_UPDATED_EVENT, onUpdated);
-    return () => window.removeEventListener(HISTORY_UPDATED_EVENT, onUpdated);
+    window.addEventListener(REGISTRY_UPDATED_EVENT, onRegistryUpdated);
+    return () => {
+      window.removeEventListener(HISTORY_UPDATED_EVENT, onUpdated);
+      window.removeEventListener(REGISTRY_UPDATED_EVENT, onRegistryUpdated);
+    };
   }, [refreshRecent]);
 
   useEffect(() => {
@@ -189,13 +209,18 @@ export function LiveCommunicationPage() {
             const nextState = stabilizerRef.current.processHands(hands, now, {
               paused: isPausedRef.current,
               aspectRatio,
+              mirrored: isMirrored,
+              gestures: activeGesturesRef.current,
             });
 
             setRecognition(nextState);
 
             if (nextState.shouldSpeakAndSave && nextState.confirmedGesture) {
               const gesture = nextState.confirmedGesture;
-              speakAutoRef.current(gesture.message);
+              markGestureRecentlyUsed(gesture.id);
+              if (gesture.speakable) {
+                speakAutoRef.current(gesture.message);
+              }
               void addHistoryRecord(
                 {
                   gesture_id: gesture.id,
@@ -237,6 +262,14 @@ export function LiveCommunicationPage() {
 
   const activeGesture = recognition.confirmedGesture;
   const activeConfidencePct = Math.round(recognition.confidence * 100);
+
+  const quickRefGestures = useMemo(
+    () =>
+      quickRefCategory === 'all'
+        ? activeGestures
+        : activeGestures.filter((g) => g.category === quickRefCategory),
+    [activeGestures, quickRefCategory],
+  );
 
   const handleSpeakCurrent = () => {
     if (!activeGesture) return;
@@ -525,7 +558,8 @@ export function LiveCommunicationPage() {
                   className={`h-full rounded-full transition-all duration-150 ${
                     recognition.status === 'confirmed' || recognition.status === 'cooldown'
                       ? 'bg-emerald-400'
-                      : recognition.status === 'unknown'
+                      : recognition.status === 'unknown' ||
+                          recognition.status === 'ambiguous'
                         ? 'bg-amber-400'
                         : 'bg-sky-400'
                   }`}
@@ -622,7 +656,8 @@ export function LiveCommunicationPage() {
                 tone={
                   recognition.status === 'confirmed'
                     ? 'success'
-                    : recognition.status === 'unknown'
+                    : recognition.status === 'unknown' ||
+                        recognition.status === 'ambiguous'
                       ? 'warning'
                       : recognition.status === 'cooldown'
                         ? 'teal'
@@ -631,15 +666,17 @@ export function LiveCommunicationPage() {
               >
                 {recognition.status === 'confirmed'
                   ? 'Confirmed'
-                  : recognition.status === 'unknown'
-                    ? 'Not Recognized'
-                    : recognition.status === 'stabilizing'
-                      ? 'Detecting...'
-                      : recognition.status === 'cooldown'
-                        ? 'Holding Gesture'
-                        : recognition.status === 'paused'
-                          ? 'Paused'
-                          : 'Ready'}
+                  : recognition.status === 'ambiguous'
+                    ? 'Uncertain / Try Again'
+                    : recognition.status === 'unknown'
+                      ? 'Not Recognized'
+                      : recognition.status === 'stabilizing'
+                        ? 'Detecting...'
+                        : recognition.status === 'cooldown'
+                          ? 'Holding Gesture'
+                          : recognition.status === 'paused'
+                            ? 'Paused'
+                            : 'Ready'}
               </StatusBadge>
             </div>
 
@@ -649,16 +686,18 @@ export function LiveCommunicationPage() {
               aria-live="assertive"
               className="my-5 rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-teal-50/70 p-6 text-center"
             >
-              {recognition.status === 'unknown' ? (
+              {recognition.status === 'unknown' || recognition.status === 'ambiguous' ? (
                 <div className="space-y-2 py-4">
                   <div className="text-5xl" aria-hidden="true">
                     🤔
                   </div>
                   <p className="text-xl font-extrabold text-amber-900 sm:text-2xl">
-                    Gesture not recognized. Please try again.
+                    {recognition.status === 'ambiguous'
+                      ? recognition.message
+                      : 'Gesture not recognized. Please try again.'}
                   </p>
                   <p className="gt-text-muted text-sm text-slate-600">
-                    Hold one of the 8 supported gestures clearly inside the frame.
+                    Hold one of the {activeGestures.length} supported gestures clearly inside the frame.
                   </p>
                 </div>
               ) : activeGesture ? (
@@ -889,21 +928,55 @@ export function LiveCommunicationPage() {
         </div>
       </div>
 
-      {/* Quick Cheat-Sheet Bar of All 8 Supported Gestures */}
+      {/* Quick Cheat-Sheet Bar of Supported Gestures */}
       <section className="gt-card rounded-3xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-slate-900">
-            Supported Gesture Quick Reference
-          </h2>
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">
+              Supported Gesture Quick Reference ({activeGestures.length} Active)
+            </h2>
+          </div>
           <Link
             to="/gestures"
             className="text-xs font-bold text-sky-700 hover:underline"
           >
-            Need help? Practice in Gesture Library →
+            Explore Full Library &amp; Practice Mode →
           </Link>
         </div>
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
-          {GESTURES.map((g) => (
+
+        <div className="mb-4 flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setQuickRefCategory('all')}
+            className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+              quickRefCategory === 'all'
+                ? 'bg-sky-700 text-white'
+                : 'border border-slate-200 bg-slate-50 text-slate-700'
+            }`}
+          >
+            All ({activeGestures.length})
+          </button>
+          {CATEGORY_ORDER.map((cat) => {
+            const count = activeGestures.filter((g) => g.category === cat).length;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setQuickRefCategory(cat)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                  quickRefCategory === cat
+                    ? 'bg-sky-700 text-white'
+                    : 'border border-slate-200 bg-slate-50 text-slate-700'
+                }`}
+              >
+                {CATEGORY_LABELS[cat]} ({count})
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-5">
+          {quickRefGestures.map((g) => (
             <div
               key={g.id}
               className={`rounded-xl border p-2.5 text-center transition ${
@@ -921,6 +994,11 @@ export function LiveCommunicationPage() {
               <div className="gt-text-muted text-[11px] font-medium text-slate-600">
                 {g.meaning}
               </div>
+              {g.isDynamic && (
+                <span className="mt-1 inline-block rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
+                  Motion
+                </span>
+              )}
             </div>
           ))}
         </div>

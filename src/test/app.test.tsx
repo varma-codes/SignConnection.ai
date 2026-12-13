@@ -21,8 +21,8 @@ function renderAtRoute(route: string) {
   );
 }
 
-describe('AI GestureTalk Pages & Accessibility UI', () => {
-  it('renders Home page with headline, primary CTAs, and all 8 gestures', () => {
+describe('AI GestureTalk Pages, Library, Admin & Accessibility UI', () => {
+  it('renders Home page with headline, primary CTAs, dynamic gesture count, and all Core 8 gestures', () => {
     renderAtRoute('/');
     expect(
       screen.getByRole('heading', {
@@ -34,6 +34,9 @@ describe('AI GestureTalk Pages & Accessibility UI', () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: /Explore Gestures/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /28 Verified Communication Gestures/i }),
     ).toBeInTheDocument();
 
     for (const name of [
@@ -50,13 +53,22 @@ describe('AI GestureTalk Pages & Accessibility UI', () => {
     }
   });
 
-  it('renders Gesture Library, filters by search/category, and opens Practice Mode with speech off by default', () => {
+  it('renders Gesture Library with 28 active gestures, dynamic counts, favorites, search, and Practice Mode', () => {
     renderAtRoute('/gestures');
 
-    // All 8 gestures shown initially
     expect(screen.getByText('THUMBS UP')).toBeInTheDocument();
     expect(screen.getByText('SHAKA GESTURE')).toBeInTheDocument();
     expect(screen.getByText('RAISED HAND')).toBeInTheDocument();
+    expect(screen.getByText('L-SHAPE (WATER)')).toBeInTheDocument();
+    expect(screen.getByText('EMERGENCY PULSE (SOS)')).toBeInTheDocument();
+
+    // Dynamic counts displayed
+    expect(screen.getByText('All Active (28)')).toBeInTheDocument();
+    expect(screen.getByText(/Basic Communication \(10\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Everyday Needs \(5\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Assistance \(4\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Directions & Interaction \(6\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Emergency Communication \(3\)/i)).toBeInTheDocument();
 
     // Stop vs Hello explanation visible
     expect(
@@ -78,6 +90,30 @@ describe('AI GestureTalk Pages & Accessibility UI', () => {
     // Speak Practice Result must be OFF by default
     const speakSwitch = screen.getByRole('switch');
     expect(speakSwitch).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('unlocks Admin Gesture Management and runs validation suite cleanly', () => {
+    renderAtRoute('/admin');
+
+    expect(
+      screen.getByRole('heading', { name: /Admin Gesture Management/i }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Local Administrator Passcode/i), {
+      target: { value: 'ADMIN2026' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Unlock Admin Workspace/i }));
+
+    expect(
+      screen.getByRole('heading', { name: /Gesture Registry & Validation Console/i }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Run Full Validation Suite/i }),
+    );
+    expect(
+      screen.getByText(/Validation audit completed: 28 of 28 testable gestures verified/i),
+    ).toBeInTheDocument();
   });
 
   it('renders Communication History, supports search, delete, and clear-all confirmation', async () => {
@@ -108,11 +144,8 @@ describe('AI GestureTalk Pages & Accessibility UI', () => {
       expect(screen.getAllByText(/Thank you!/i).length).toBeGreaterThan(0);
     });
 
-    // Clear all requires confirmation dialog
     fireEvent.click(screen.getByRole('button', { name: /Clear All History/i }));
-    expect(
-      screen.getByRole('alertdialog'),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Yes, Clear History/i }));
 

@@ -10,7 +10,10 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import { GESTURES } from '../data/gestures';
+import {
+  getAllGestures,
+  REGISTRY_UPDATED_EVENT,
+} from '../services/gestureRegistry';
 import {
   clearAllHistory,
   deleteHistoryRecord,
@@ -47,6 +50,7 @@ export function HistoryPage() {
   const { speak, isSupported: speechSupported } = useSpeech();
 
   const [records, setRecords] = useState<CommunicationHistoryRecord[]>([]);
+  const [gestures, setGestures] = useState(() => getAllGestures());
   const [loading, setLoading] = useState(true);
   const [warning, setWarning] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -64,8 +68,13 @@ export function HistoryPage() {
   useEffect(() => {
     void loadRecords();
     const onUpdated = () => void loadRecords();
+    const onRegistryUpdated = () => setGestures(getAllGestures());
     window.addEventListener(HISTORY_UPDATED_EVENT, onUpdated);
-    return () => window.removeEventListener(HISTORY_UPDATED_EVENT, onUpdated);
+    window.addEventListener(REGISTRY_UPDATED_EVENT, onRegistryUpdated);
+    return () => {
+      window.removeEventListener(HISTORY_UPDATED_EVENT, onUpdated);
+      window.removeEventListener(REGISTRY_UPDATED_EVENT, onRegistryUpdated);
+    };
   }, [loadRecords]);
 
   const filteredRecords = useMemo(
@@ -232,11 +241,13 @@ export function HistoryPage() {
               className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 sm:w-56"
             >
               <option value="all">All Gestures</option>
-              {GESTURES.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.symbol} {g.name}
-                </option>
-              ))}
+              {gestures
+                .filter((g) => g.recognitionMethod !== 'experimental')
+                .map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.symbol} {g.name}
+                  </option>
+                ))}
             </select>
           </div>
         </div>

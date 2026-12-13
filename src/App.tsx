@@ -10,6 +10,7 @@ import { LiveCommunicationPage } from './pages/LiveCommunicationPage';
 import { GestureLibraryPage } from './pages/GestureLibraryPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { AboutPrivacyPage } from './pages/AboutPrivacyPage';
+import { AdminGesturesPage } from './pages/AdminGesturesPage';
 
 export function AppShell() {
   return (
@@ -21,6 +22,7 @@ export function AppShell() {
           <Route path="/live" element={<LiveCommunicationPage />} />
           <Route path="/gestures" element={<GestureLibraryPage />} />
           <Route path="/history" element={<HistoryPage />} />
+          <Route path="/admin" element={<AdminGesturesPage />} />
           <Route path="/about" element={<AboutPrivacyPage />} />
           <Route path="*" element={<HomePage />} />
         </Routes>

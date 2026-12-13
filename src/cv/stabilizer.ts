@@ -1,4 +1,4 @@
-import { GESTURE_BY_ID } from '../data/gestures';
+import { getActiveGestures, getGestureById } from '../services/gestureRegistry';
 import type {
   FrameClassification,
   GestureDefinition,
@@ -32,11 +32,14 @@ export const DEFAULT_STABILIZER_CONFIG: StabilizerConfig = {
 };
 
 /**
- * Coordinates multi-frame stability confirmation, debouncing, cooldown,
- * same-gesture hold suppression, unknown gesture handling, and multi-hand guards.
+ * Coordinates multi-frame stability confirmation, debouncing, per-gesture cooldown,
+ * same-gesture hold suppression, ambiguity disambiguation, unknown rejection,
+ * and multi-hand guards.
  */
 export class GestureStabilizer {
   private readonly config: StabilizerConfig;
+  private readonly hasCustomDurationOverride: boolean;
+  private readonly hasCustomCooldownOverride: boolean;
   private readonly temporalTracker = new TemporalMotionTracker();
 
   private candidateId: GestureId | null = null;
@@ -45,6 +48,7 @@ export class GestureStabilizer {
 
   private lastConfirmedGesture: GestureDefinition | null = null;
   private lastConfirmedAtMs = 0;
+  private lastConfirmedCooldownMs = DEFAULT_STABILIZER_CONFIG.cooldownMs;
   private activeHoldGestureId: GestureId | null = null;
 
   private unknownStartMs: number | null = null;
@@ -52,6 +56,8 @@ export class GestureStabilizer {
 
   constructor(config: Partial<StabilizerConfig> = {}) {
     this.config = { ...DEFAULT_STABILIZER_CONFIG, ...config };
+    this.hasCustomDurationOverride = config.requiredStableDurationMs !== undefined;
+    this.hasCustomCooldownOverride = config.cooldownMs !== undefined;
   }
 
   reset(): void {
@@ -61,6 +67,7 @@ export class GestureStabilizer {
     this.candidateStartMs = 0;
     this.lastConfirmedGesture = null;
     this.lastConfirmedAtMs = 0;
+    this.lastConfirmedCooldownMs = this.config.cooldownMs;
     this.activeHoldGestureId = null;
     this.unknownStartMs = null;
     this.noHandStartMs = null;
@@ -69,7 +76,12 @@ export class GestureStabilizer {
   processHands(
     hands: LandmarkPoint[][],
     timestampMs: number,
-    options: { paused?: boolean; aspectRatio?: number } = {},
+    options: {
+      paused?: boolean;
+      aspectRatio?: number;
+      mirrored?: boolean;
+      gestures?: GestureDefinition[];
+    } = {},
   ): StabilizedRecognitionState {
     if (options.paused) {
       return {
@@ -136,22 +148,27 @@ export class GestureStabilizer {
 
     const hand = hands[0];
     const aspectRatio = options.aspectRatio ?? 1;
-    const { features } = extractFingerAnalysis(hand, aspectRatio);
+    const mirrored = options.mirrored ?? false;
+    const { features } = extractFingerAnalysis(hand, aspectRatio, mirrored);
     const temporal = this.temporalTracker.push(
       hand,
       features.palmSize,
       timestampMs,
       aspectRatio,
+      features,
+      mirrored,
     );
+    const activeList = options.gestures ?? getActiveGestures();
     const classification: FrameClassification = classifyLandmarks(
       hand,
       temporal,
       aspectRatio,
+      { mirrored, gestures: activeList },
     );
 
     const detectedId = classification.gestureId;
 
-    // Unknown or uncertain gesture handling
+    // Unknown or ambiguous gesture handling
     if (!detectedId) {
       this.candidateId = null;
       this.candidateFrames = 0;
@@ -163,8 +180,11 @@ export class GestureStabilizer {
       const elapsedUnknown = timestampMs - this.unknownStartMs;
       if (elapsedUnknown >= this.config.unknownGraceMs) {
         this.activeHoldGestureId = null;
+        const isAmbiguous = Boolean(
+          classification.ambiguousWith && classification.ambiguousWith.length > 0,
+        );
         return {
-          status: 'unknown',
+          status: isAmbiguous ? 'ambiguous' : 'unknown',
           candidateGesture: null,
           confirmedGesture: this.lastConfirmedGesture,
           confidence: classification.confidence,
@@ -190,7 +210,21 @@ export class GestureStabilizer {
     }
 
     this.unknownStartMs = null;
-    const gestureDef = GESTURE_BY_ID[detectedId];
+    const gestureDef =
+      activeList.find((g) => g.id === detectedId) ?? getGestureById(detectedId);
+    if (!gestureDef) {
+      return {
+        status: 'unknown',
+        candidateGesture: null,
+        confirmedGesture: this.lastConfirmedGesture,
+        confidence: 0,
+        stabilityProgress: 0,
+        handCount: 1,
+        message: 'Gesture definition unavailable.',
+        shouldSpeakAndSave: false,
+        frameClassification: classification,
+      };
+    }
 
     // If user is still continuously holding the exact same confirmed gesture,
     // keep displaying it calmly without re-speaking or duplicating history.
@@ -217,13 +251,17 @@ export class GestureStabilizer {
       this.candidateFrames += 1;
     }
 
-    // Dynamic waving gesture already verified temporal sequence, so confirm with shorter hold
+    // Dynamic gestures already verified multi-frame temporal signatures, so require fewer static frames
     const requiredFrames = gestureDef.isDynamic
       ? Math.max(2, Math.floor(this.config.requiredStableFrames / 2))
       : this.config.requiredStableFrames;
+
+    const baseDuration = this.hasCustomDurationOverride
+      ? this.config.requiredStableDurationMs
+      : gestureDef.stabilityDurationMs;
     const requiredMs = gestureDef.isDynamic
-      ? Math.min(200, this.config.requiredStableDurationMs)
-      : this.config.requiredStableDurationMs;
+      ? Math.min(200, baseDuration)
+      : baseDuration;
 
     const frameProgress = Math.min(1, this.candidateFrames / requiredFrames);
     const timeProgress = Math.min(
@@ -232,9 +270,13 @@ export class GestureStabilizer {
     );
     const stabilityProgress = Math.min(frameProgress, timeProgress);
 
+    const activeCooldownMs = this.hasCustomCooldownOverride
+      ? this.config.cooldownMs
+      : this.lastConfirmedCooldownMs;
+
     const inCooldown =
       this.lastConfirmedAtMs > 0 &&
-      timestampMs - this.lastConfirmedAtMs < this.config.cooldownMs;
+      timestampMs - this.lastConfirmedAtMs < activeCooldownMs;
 
     if (
       this.candidateFrames >= requiredFrames &&
@@ -243,6 +285,9 @@ export class GestureStabilizer {
     ) {
       this.lastConfirmedGesture = gestureDef;
       this.lastConfirmedAtMs = timestampMs;
+      this.lastConfirmedCooldownMs = this.hasCustomCooldownOverride
+        ? this.config.cooldownMs
+        : gestureDef.cooldownMs;
       this.activeHoldGestureId = detectedId;
 
       return {

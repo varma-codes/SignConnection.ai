@@ -153,14 +153,20 @@ function computeThumbFeatures(norm: LandmarkPoint[]) {
   const distToIndexMcp = distance3D(tip, norm[LANDMARK.INDEX_MCP]);
   const distToMiddleMcp = distance3D(tip, norm[LANDMARK.MIDDLE_MCP]);
   const distToMiddlePip = distance3D(tip, norm[LANDMARK.MIDDLE_PIP]);
-  const minPalmClearance = Math.min(distToIndexMcp, distToMiddleMcp, distToMiddlePip);
+  const distToRingMcp = distance3D(tip, norm[LANDMARK.RING_MCP]);
+  const minPalmClearance = Math.min(
+    distToIndexMcp,
+    distToMiddleMcp,
+    distToMiddlePip,
+    distToRingMcp,
+  );
   const clearanceScore = clamp01((minPalmClearance - 0.62) / (1.12 - 0.62));
 
   const thumbLength = distance3D(cmc, tip);
   const lengthScore = clamp01((thumbLength - 0.72) / (1.25 - 0.72));
 
   const thumbExtension = clamp01(
-    0.45 * angleScore + 0.40 * clearanceScore + 0.15 * lengthScore,
+    0.45 * angleScore + 0.4 * clearanceScore + 0.15 * lengthScore,
   );
 
   // Direction of thumb: blend MCP->TIP and CMC->TIP for stable orientation
@@ -175,17 +181,45 @@ function computeThumbFeatures(norm: LandmarkPoint[]) {
   // In image space, negative y is UPWARD.
   const thumbUpwardness = -blendedDir.y;
 
+  const thumbToIndexPip = distance3D(tip, norm[LANDMARK.INDEX_PIP]);
+  const thumbToMiddlePip = distance3D(tip, norm[LANDMARK.MIDDLE_PIP]);
+  const thumbTuckScore = clamp01(
+    Math.max(
+      1 - thumbExtension,
+      (0.88 - Math.min(thumbToIndexPip, thumbToMiddlePip)) / (0.88 - 0.25),
+    ),
+  );
+
   return {
     thumb: thumbExtension,
     thumbUpwardness,
+    thumbClearance: minPalmClearance,
+    thumbIndexGap: distToIndexMcp,
+    thumbTuckScore,
   };
+}
+
+/**
+ * Computes signed 2D palm winding scalar in [-1, 1] using the normalized cross product
+ * of wrist->index_mcp and wrist->pinky_mcp (cross-product zero-crossing flips between
+ * palm-facing and back-of-hand-facing views, inspired by Amey-Thakur/GESTURE-FX).
+ */
+export function computeSignedPalmWinding(norm: LandmarkPoint[]): number {
+  const v1 = norm[LANDMARK.INDEX_MCP];
+  const v2 = norm[LANDMARK.PINKY_MCP];
+  const m1 = Math.hypot(v1.x, v1.y);
+  const m2 = Math.hypot(v2.x, v2.y);
+  if (m1 < 1e-5 || m2 < 1e-5) return 0;
+  return (v1.x * v2.y - v1.y * v2.x) / (m1 * m2);
 }
 
 export function extractFingerAnalysis(
   landmarks: LandmarkPoint[],
   aspectRatio = 1,
+  mirrored = false,
 ): { features: FingerAnalysis; normalized: LandmarkPoint[] } {
   const { normalized, palmSize } = normalizeLandmarks(landmarks, aspectRatio);
+  const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 1;
 
   const index = computeFingerExtension(
     normalized,
@@ -216,10 +250,21 @@ export function extractFingerAnalysis(
     LANDMARK.PINKY_TIP,
   );
 
-  const { thumb, thumbUpwardness } = computeThumbFeatures(normalized);
+  const {
+    thumb,
+    thumbUpwardness,
+    thumbClearance,
+    thumbIndexGap,
+    thumbTuckScore,
+  } = computeThumbFeatures(normalized);
+
   const thumbIndexPinchDist = distance3D(
     normalized[LANDMARK.THUMB_TIP],
     normalized[LANDMARK.INDEX_TIP],
+  );
+  const indexMiddleGap = distance3D(
+    normalized[LANDMARK.INDEX_TIP],
+    normalized[LANDMARK.MIDDLE_TIP],
   );
   const palmSpread = distance3D(
     normalized[LANDMARK.INDEX_MCP],
@@ -227,6 +272,56 @@ export function extractFingerAnalysis(
   );
   const palmDir = normalizeVector(normalized[LANDMARK.MIDDLE_MCP]);
   const palmUprightness = -palmDir.y;
+  const palmSign = computeSignedPalmWinding(normalized);
+
+  const rawIndexDir = normalizeVector(
+    subtract(normalized[LANDMARK.INDEX_TIP], normalized[LANDMARK.INDEX_MCP]),
+  );
+  const indexDir: LandmarkPoint = {
+    x: mirrored ? -rawIndexDir.x : rawIndexDir.x,
+    y: rawIndexDir.y,
+    z: rawIndexDir.z,
+  };
+
+  const rawTip = landmarks[LANDMARK.INDEX_TIP];
+  const indexTip: LandmarkPoint = {
+    x: (mirrored ? 1 - rawTip.x : rawTip.x) * safeAspect,
+    y: rawTip.y,
+    z: rawTip.z * safeAspect,
+  };
+
+  const wrist = landmarks[LANDMARK.WRIST];
+  const midMcp = landmarks[LANDMARK.MIDDLE_MCP];
+  const rawCenterX = (wrist.x + midMcp.x) * 0.5;
+  const palmCenter: LandmarkPoint = {
+    x: (mirrored ? 1 - rawCenterX : rawCenterX) * safeAspect,
+    y: (wrist.y + midMcp.y) * 0.5,
+    z: ((wrist.z + midMcp.z) * 0.5) * safeAspect,
+  };
+
+  const fourExtendedMin = Math.min(index, middle, ring, pinky);
+  const fourExtendedAvg = (index + middle + ring + pinky) / 4;
+  const openHandPoseScore =
+    fourExtendedMin >= 0.52 && thumbIndexPinchDist > 0.48
+      ? clamp01(0.55 * fourExtendedAvg + 0.45 * fourExtendedMin)
+      : 0;
+
+  const fourFoldedAvg =
+    (clamp01(1 - index) +
+      clamp01(1 - middle) +
+      clamp01(1 - ring) +
+      clamp01(1 - pinky)) /
+    4;
+  const fourFoldedMin = Math.min(
+    clamp01(1 - index),
+    clamp01(1 - middle),
+    clamp01(1 - ring),
+    clamp01(1 - pinky),
+  );
+  const closedFistPoseScore =
+    index < 0.38 && middle < 0.38 && ring < 0.38 && pinky < 0.38
+      ? clamp01(0.42 * fourFoldedAvg + 0.33 * fourFoldedMin + 0.25 * thumbTuckScore)
+      : 0;
 
   return {
     normalized,
@@ -238,9 +333,19 @@ export function extractFingerAnalysis(
       thumb,
       thumbUpwardness,
       thumbIndexPinchDist,
+      thumbIndexGap,
+      thumbClearance,
+      thumbTuckScore,
+      indexMiddleGap,
       palmSpread,
       palmUprightness,
+      palmSign,
       palmSize,
+      indexDir,
+      indexTip,
+      palmCenter,
+      openHandPoseScore,
+      closedFistPoseScore,
     },
   };
 }
