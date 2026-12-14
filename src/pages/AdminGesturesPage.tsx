@@ -110,8 +110,8 @@ export function AdminGesturesPage() {
     undefined,
   );
   const [formThreshold, setFormThreshold] = useState(0.74);
-  const [formStabilityMs, setFormStabilityMs] = useState(420);
-  const [formCooldownMs, setFormCooldownMs] = useState(1600);
+  const [formStabilityMs, setFormStabilityMs] = useState(280);
+  const [formCooldownMs, setFormCooldownMs] = useState(1000);
   const [formMethod, setFormMethod] =
     useState<RecognitionMethod>('geometric_static');
   const [formConditions, setFormConditions] =
@@ -194,8 +194,8 @@ export function AdminGesturesPage() {
     setFormIllustrationId('ily_help');
     setFormCustomImageUrl(undefined);
     setFormThreshold(0.74);
-    setFormStabilityMs(420);
-    setFormCooldownMs(1600);
+    setFormStabilityMs(280);
+    setFormCooldownMs(1000);
     setFormMethod('geometric_static');
     setFormConditions(DEFAULT_CONDITIONS);
     setFormBeginnerNote('Hold the configured hand shape clearly in frame.');

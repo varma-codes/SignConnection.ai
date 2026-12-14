@@ -10,12 +10,21 @@ import {
   X,
 } from 'lucide-react';
 import { GestureStabilizer } from '../cv/stabilizer';
+import { startAdaptiveFrameLoop } from '../cv/frameLoop';
 import { drawHandLandmarks } from '../cv/landmarkRenderer';
 import { getActiveGestures } from '../services/gestureRegistry';
 import { useCamera } from '../hooks/useCamera';
-import { detectHandsOnVideoFrame, getHandLandmarker } from '../services/mediapipe';
+import {
+  detectHandsOnVideoFrame,
+  getHandLandmarker,
+  preloadHandLandmarker,
+} from '../services/mediapipe';
 import { useSpeech } from '../context/SpeechContext';
-import type { GestureDefinition, ModelStatus } from '../types/gesture';
+import type {
+  GestureDefinition,
+  ModelStatus,
+  RecognitionPipelineState,
+} from '../types/gesture';
 import { GestureIllustration } from './GestureIllustration';
 import { StatusBadge } from './StatusBadge';
 
@@ -100,6 +109,13 @@ export function PracticeModal({
   speakEnabledRef.current = speakPracticeResult;
   const onLiveVerifiedRef = useRef(onLiveVerified);
   onLiveVerifiedRef.current = onLiveVerified;
+  const pipelineStateRef = useRef<RecognitionPipelineState>('INITIALIZING');
+
+  useEffect(() => {
+    if (gesture) {
+      preloadHandLandmarker();
+    }
+  }, [gesture]);
 
   useEffect(() => {
     stabilizerRef.current.reset();
@@ -131,15 +147,20 @@ export function PracticeModal({
     if (!gesture || cameraStatus !== 'active') return;
 
     let cancelled = false;
-    let rafId = 0;
+    let stopLoop: (() => void) | null = null;
 
     async function runPracticeLoop() {
       setModelStatus('loading');
       setModelError(null);
+      pipelineStateRef.current = 'INITIALIZING';
       try {
         const landmarker = await getHandLandmarker();
         if (cancelled) return;
         setModelStatus('ready');
+        pipelineStateRef.current = 'WAITING_FOR_HAND';
+
+        const video = videoRef.current;
+        if (!video) return;
 
         const activePool = getActiveGestures();
         const practicePool = activePool.some((g) => g.id === gesture?.id)
@@ -149,14 +170,15 @@ export function PracticeModal({
             : activePool;
 
         let lastUnknownCounted = false;
+        let lastUiKey = '';
 
-        const loop = () => {
-          if (cancelled) return;
-          const video = videoRef.current;
-          const canvas = canvasRef.current;
-
-          if (video && video.readyState >= 2 && video.videoWidth > 0) {
-            const now = performance.now();
+        stopLoop = startAdaptiveFrameLoop({
+          video,
+          isPaused: () => false,
+          getPipelineState: () => pipelineStateRef.current,
+          onFrame: (now) => {
+            if (cancelled) return;
+            const canvas = canvasRef.current;
             const result = detectHandsOnVideoFrame(landmarker, video, now);
             const hands = result?.landmarks ?? [];
 
@@ -174,17 +196,28 @@ export function PracticeModal({
               mirrored: isMirrored,
               gestures: practicePool,
             });
+            pipelineStateRef.current = stabilized.pipelineState;
 
-            setStabilityPct(Math.round(stabilized.stabilityProgress * 100));
+            const pctProgress = Math.round(stabilized.stabilityProgress * 100);
+            const uiKey = `${stabilized.status}:${stabilized.pipelineState}:${stabilized.candidateGesture?.id ?? ''}:${stabilized.confirmedGesture?.id ?? ''}:${Math.round(pctProgress / 5)}:${stabilized.confirmationId}`;
+            const uiChanged = uiKey !== lastUiKey;
+            if (uiChanged) {
+              lastUiKey = uiKey;
+              setStabilityPct(pctProgress);
+            }
 
             if (stabilized.status === 'no_hand') {
               lastUnknownCounted = false;
-              setFeedbackText('Show your hand clearly in front of the camera.');
-              setDetectedOther(null);
-              setConfidencePct(0);
+              if (uiChanged) {
+                setFeedbackText('Show your hand clearly in front of the camera.');
+                setDetectedOther(null);
+                setConfidencePct(0);
+              }
             } else if (stabilized.status === 'multiple_hands') {
-              setFeedbackText('Multiple hands detected. Show only one hand.');
-              setDetectedOther(null);
+              if (uiChanged) {
+                setFeedbackText('Multiple hands detected. Show only one hand.');
+                setDetectedOther(null);
+              }
             } else if (
               stabilized.status === 'unknown' ||
               stabilized.status === 'ambiguous'
@@ -193,12 +226,14 @@ export function PracticeModal({
                 lastUnknownCounted = true;
                 setAttemptCount((c) => c + 1);
               }
-              setFeedbackText(
-                stabilized.message ||
-                  'Gesture not recognized yet — check the guide on the left.',
-              );
-              setDetectedOther(null);
-              setConfidencePct(Math.round(stabilized.confidence * 100));
+              if (uiChanged) {
+                setFeedbackText(
+                  stabilized.message ||
+                    'Gesture not recognized yet — check the guide on the left.',
+                );
+                setDetectedOther(null);
+                setConfidencePct(Math.round(stabilized.confidence * 100));
+              }
             } else {
               lastUnknownCounted = false;
               const activeCandidate =
@@ -207,10 +242,10 @@ export function PracticeModal({
               if (activeCandidate && gesture) {
                 if (activeCandidate.id === gesture.id) {
                   const pct = Math.round(stabilized.confidence * 100);
-                  setConfidencePct(pct);
-                  setDetectedOther(null);
 
                   if (stabilized.shouldSpeakAndSave) {
+                    setConfidencePct(pct);
+                    setDetectedOther(null);
                     setMatchedSuccess(true);
                     setSuccessCount((c) => c + 1);
                     setAttemptCount((c) => c + 1);
@@ -221,32 +256,32 @@ export function PracticeModal({
                     if (speakEnabledRef.current) {
                       speak(gesture.message, { unmuteIfMuted: true });
                     }
-                  } else if (stabilized.status === 'stabilizing') {
+                  } else if (stabilized.status === 'stabilizing' && uiChanged) {
+                    setConfidencePct(pct);
+                    setDetectedOther(null);
                     setFeedbackText(
-                      `Almost there! Hold ${gesture.shortName} steady (${Math.round(
-                        stabilized.stabilityProgress * 100,
-                      )}%)`,
+                      `Almost there! Hold ${gesture.shortName} steady (${pctProgress}%)`,
                     );
-                  } else {
+                  } else if (uiChanged) {
+                    setConfidencePct(pct);
+                    setDetectedOther(null);
                     setMatchedSuccess(true);
                     setFeedbackText(
-                      `Great! ${gesture.name} recognized. Lower your hand to try another rep.`,
+                      `Great! ${gesture.name} recognized. Lower your hand or switch pose to try another rep.`,
                     );
                   }
-                } else {
+                } else if (uiChanged) {
                   setDetectedOther(activeCandidate.name);
                   setConfidencePct(Math.round(stabilized.confidence * 100));
                   setFeedbackText(getDisambiguationHint(gesture, activeCandidate));
                 }
               }
             }
-          }
-          rafId = window.requestAnimationFrame(loop);
-        };
-
-        rafId = window.requestAnimationFrame(loop);
+          },
+        });
       } catch (err) {
         if (!cancelled) {
+          pipelineStateRef.current = 'ERROR';
           setModelStatus('error');
           setModelError(
             err instanceof Error ? err.message : 'Failed to load MediaPipe model.',
@@ -259,7 +294,7 @@ export function PracticeModal({
 
     return () => {
       cancelled = true;
-      if (rafId) window.cancelAnimationFrame(rafId);
+      stopLoop?.();
     };
   }, [cameraStatus, gesture, isMirrored, speak, videoRef]);
 

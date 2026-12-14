@@ -22,7 +22,18 @@ interface PersistedRegistryState {
   customGestures: GestureDefinition[];
 }
 
+let cachedRawJson: string | null | undefined;
+let cachedAllGestures: GestureDefinition[] | null = null;
+let cachedActiveGestures: GestureDefinition[] | null = null;
+
+function invalidateRegistryCache(): void {
+  cachedRawJson = undefined;
+  cachedAllGestures = null;
+  cachedActiveGestures = null;
+}
+
 function emitRegistryUpdated(): void {
+  invalidateRegistryCache();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(REGISTRY_UPDATED_EVENT));
   }
@@ -61,6 +72,21 @@ function writePersistedState(state: PersistedRegistryState): void {
 }
 
 export function getAllGestures(): GestureDefinition[] {
+  const raw =
+    typeof window !== 'undefined'
+      ? (() => {
+          try {
+            return window.localStorage.getItem(REGISTRY_STORAGE_KEY);
+          } catch {
+            return null;
+          }
+        })()
+      : null;
+
+  if (cachedAllGestures && cachedRawJson === raw) {
+    return cachedAllGestures;
+  }
+
   const persisted = readPersistedState();
   const baseMerged = GESTURES.map((g) => {
     const patch = persisted.overrides[g.id];
@@ -89,11 +115,17 @@ export function getAllGestures(): GestureDefinition[] {
     return merged;
   });
 
-  return [...baseMerged, ...customSanitized];
+  cachedRawJson = raw;
+  cachedAllGestures = [...baseMerged, ...customSanitized];
+  cachedActiveGestures = cachedAllGestures.filter(
+    (g) => g.active && g.testingStatus === 'verified',
+  );
+  return cachedAllGestures;
 }
 
 export function getActiveGestures(): GestureDefinition[] {
-  return getAllGestures().filter((g) => g.active && g.testingStatus === 'verified');
+  getAllGestures();
+  return cachedActiveGestures ?? [];
 }
 
 export function getGestureById(id: GestureId): GestureDefinition | undefined {

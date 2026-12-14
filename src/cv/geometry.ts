@@ -84,27 +84,30 @@ export function normalizeLandmarks(
   const wrist = landmarks[LANDMARK.WRIST];
   const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 1;
 
-  const aspectCorrected = landmarks.map((pt) => ({
-    x: (pt.x - wrist.x) * safeAspect,
-    y: pt.y - wrist.y,
-    z: (pt.z - wrist.z) * safeAspect,
-  }));
+  const midMcp = landmarks[LANDMARK.MIDDLE_MCP];
+  const midDx = (midMcp.x - wrist.x) * safeAspect;
+  const midDy = midMcp.y - wrist.y;
+  const midDz = (midMcp.z - wrist.z) * safeAspect;
+  const middleSpan = Math.hypot(midDx, midDy, midDz);
 
-  const middleSpan = distance3D(
-    aspectCorrected[LANDMARK.WRIST],
-    aspectCorrected[LANDMARK.MIDDLE_MCP],
-  );
-  const indexSpan = distance3D(
-    aspectCorrected[LANDMARK.WRIST],
-    aspectCorrected[LANDMARK.INDEX_MCP],
-  );
+  const idxMcp = landmarks[LANDMARK.INDEX_MCP];
+  const idxDx = (idxMcp.x - wrist.x) * safeAspect;
+  const idxDy = idxMcp.y - wrist.y;
+  const idxDz = (idxMcp.z - wrist.z) * safeAspect;
+  const indexSpan = Math.hypot(idxDx, idxDy, idxDz);
+
   const palmSize = Math.max(middleSpan, indexSpan, 1e-4);
+  const invPalm = 1 / palmSize;
 
-  const normalized = aspectCorrected.map((pt) => ({
-    x: pt.x / palmSize,
-    y: pt.y / palmSize,
-    z: pt.z / palmSize,
-  }));
+  const normalized: LandmarkPoint[] = new Array(landmarks.length);
+  for (let i = 0; i < landmarks.length; i++) {
+    const pt = landmarks[i];
+    normalized[i] = {
+      x: (pt.x - wrist.x) * safeAspect * invPalm,
+      y: (pt.y - wrist.y) * invPalm,
+      z: (pt.z - wrist.z) * safeAspect * invPalm,
+    };
+  }
 
   return { normalized, palmSize };
 }
@@ -348,4 +351,33 @@ export function extractFingerAnalysis(
       closedFistPoseScore,
     },
   };
+}
+
+/**
+ * Computes a translation- and scale-invariant pose difference metric in [0, ~1.5]
+ * between two extracted hand feature snapshots. Used to distinguish minor tremor/drift
+ * from an intentional gesture transition.
+ */
+export function computePoseDelta(a: FingerAnalysis, b: FingerAnalysis): number {
+  const diffs = [
+    Math.abs(a.thumb - b.thumb),
+    Math.abs(a.index - b.index),
+    Math.abs(a.middle - b.middle),
+    Math.abs(a.ring - b.ring),
+    Math.abs(a.pinky - b.pinky),
+    Math.abs(a.thumbUpwardness - b.thumbUpwardness) * 0.55,
+    Math.abs(a.palmUprightness - b.palmUprightness) * 0.55,
+    Math.abs(a.thumbIndexPinchDist - b.thumbIndexPinchDist) * 0.6,
+    Math.hypot(a.indexDir.x - b.indexDir.x, a.indexDir.y - b.indexDir.y) * 0.45,
+  ];
+
+  let maxDiff = 0;
+  let sum = 0;
+  for (let i = 0; i < diffs.length; i++) {
+    const d = diffs[i];
+    if (d > maxDiff) maxDiff = d;
+    sum += d;
+  }
+  const meanDiff = sum / diffs.length;
+  return 0.65 * maxDiff + 0.35 * meanDiff;
 }

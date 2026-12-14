@@ -79,9 +79,9 @@ export function SpeechProvider({ children }: { children: React.ReactNode }) {
     if (!isSupported) return;
     const refreshVoices = () => setVoices(getEnglishVoices());
     refreshVoices();
-    window.speechSynthesis.addEventListener?.('voiceschanged', refreshVoices);
+    window.speechSynthesis?.addEventListener?.('voiceschanged', refreshVoices);
     return () => {
-      window.speechSynthesis.removeEventListener?.('voiceschanged', refreshVoices);
+      window.speechSynthesis?.removeEventListener?.('voiceschanged', refreshVoices);
     };
   }, [isSupported]);
 

@@ -18,7 +18,8 @@ interface MotionSample {
 
 const DEFAULT_WINDOW_MS = 2200;
 const WAVE_WINDOW_MS = 1250;
-const STATIONARY_MIN_DURATION_MS = 420;
+const STATIONARY_WINDOW_MS = 520;
+const STATIONARY_MIN_DURATION_MS = 240;
 const DIRECTION_NOISE_THRESHOLD = 0.045; // normalized by palmSize
 
 type FlipState = 'idle' | 'armed' | 'crossing';
@@ -101,7 +102,7 @@ export class TemporalMotionTracker {
       y: centerY,
       palmSize: Math.max(palmSize, 1e-4),
       isOpenHand: fourExtMin >= 0.52 && features.thumbIndexPinchDist > 0.44,
-      isClosedFist: fourMax <= 0.38,
+      isClosedFist: fourMax <= 0.38 && features.thumb <= 0.48,
       indexExt: features.index,
       mrpFolded,
       indexTipX: features.indexTip.x,
@@ -226,41 +227,40 @@ export class TemporalMotionTracker {
     const currentNow = nowMs ?? last.timestampMs;
 
     // -----------------------------------------------------------------------
-    // 1. Wave & Stationary analysis on 1250ms sub-window (preserves Stop vs Hello)
+    // 1. Wave analysis on 1250ms sub-window (allocation-free index scan)
     // -----------------------------------------------------------------------
     const waveCutoff = currentNow - WAVE_WINDOW_MS;
-    const waveSamples = this.samples.filter((s) => s.timestampMs >= waveCutoff);
-    const wCount = waveSamples.length;
-    const wFirst = waveSamples[0] ?? this.samples[0];
-    const wLast = waveSamples[wCount - 1] ?? last;
+    let waveStartIdx = 0;
+    while (waveStartIdx < count && this.samples[waveStartIdx].timestampMs < waveCutoff) {
+      waveStartIdx += 1;
+    }
+    const wCount = count - waveStartIdx;
+    const wFirst = this.samples[waveStartIdx] ?? this.samples[0];
+    const wLast = last;
     const windowDurationMs = Math.max(1, wLast.timestampMs - wFirst.timestampMs);
 
-    const meanPalm =
-      waveSamples.reduce((sum, s) => sum + s.palmSize, 0) / Math.max(1, wCount);
+    let palmSum = 0;
+    for (let i = waveStartIdx; i < count; i++) {
+      palmSum += this.samples[i].palmSize;
+    }
+    const meanPalm = palmSum / Math.max(1, wCount);
 
     let minX = Infinity;
     let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
     let cumulativeTravelX = 0;
-    let totalDistance = 0;
     let lastDir = 0;
     let accumSincePivot = 0;
     let directionReversals = 0;
 
-    for (let i = 0; i < wCount; i++) {
-      const s = waveSamples[i];
+    for (let i = waveStartIdx; i < count; i++) {
+      const s = this.samples[i];
       if (s.x < minX) minX = s.x;
       if (s.x > maxX) maxX = s.x;
-      if (s.y < minY) minY = s.y;
-      if (s.y > maxY) maxY = s.y;
 
-      if (i > 0) {
-        const prev = waveSamples[i - 1];
+      if (i > waveStartIdx) {
+        const prev = this.samples[i - 1];
         const dxNorm = (s.x - prev.x) / meanPalm;
-        const dyNorm = (s.y - prev.y) / meanPalm;
         cumulativeTravelX += Math.abs(dxNorm);
-        totalDistance += Math.hypot(dxNorm, dyNorm);
 
         accumSincePivot += dxNorm;
         if (Math.abs(accumSincePivot) >= DIRECTION_NOISE_THRESHOLD) {
@@ -275,10 +275,6 @@ export class TemporalMotionTracker {
     }
 
     const peakToPeakX = wCount >= 2 ? (maxX - minX) / meanPalm : 0;
-    const peakToPeakY = wCount >= 2 ? (maxY - minY) / meanPalm : 0;
-    const totalDisp = Math.hypot(peakToPeakX, peakToPeakY);
-    const durationSec = windowDurationMs / 1000;
-    const meanSpeed = totalDistance / Math.max(durationSec, 0.05);
 
     const amplitudeScore = clamp01((peakToPeakX - 0.16) / (0.48 - 0.16));
     const travelScore = clamp01((cumulativeTravelX - 0.4) / (1.05 - 0.4));
@@ -296,24 +292,88 @@ export class TemporalMotionTracker {
       waveScore >= 0.56;
 
     // -----------------------------------------------------------------------
+    // 1b. Focused Stationary Check on 520ms sub-window (fast Open Palm readiness)
+    // -----------------------------------------------------------------------
+    const statCutoff = currentNow - STATIONARY_WINDOW_MS;
+    let statStartIdx = waveStartIdx;
+    while (statStartIdx < count && this.samples[statStartIdx].timestampMs < statCutoff) {
+      statStartIdx += 1;
+    }
+    // If the hand currently shows >= 4 extended fingers (e.g., transitioning from a
+    // fist/thumbs-up into Open Palm), exclude prior non-open-hand frames from stationary drift
+    if (last.extendedCount >= 4) {
+      for (let i = count - 1; i >= statStartIdx; i--) {
+        if (this.samples[i].extendedCount < 3) {
+          statStartIdx = Math.min(count - 1, i + 1);
+          break;
+        }
+      }
+    }
+    const statCount = count - statStartIdx;
+    const statFirst = this.samples[statStartIdx] ?? wFirst;
+    const statDurationMs = Math.max(1, wLast.timestampMs - statFirst.timestampMs);
+
+    let sMinX = Infinity;
+    let sMaxX = -Infinity;
+    let sMinY = Infinity;
+    let sMaxY = -Infinity;
+    let statPalmSum = 0;
+    let statTotalDist = 0;
+
+    for (let i = statStartIdx; i < count; i++) {
+      statPalmSum += this.samples[i].palmSize;
+    }
+    const statMeanPalm = statPalmSum / Math.max(1, statCount);
+
+    for (let i = statStartIdx; i < count; i++) {
+      const s = this.samples[i];
+      if (s.x < sMinX) sMinX = s.x;
+      if (s.x > sMaxX) sMaxX = s.x;
+      if (s.y < sMinY) sMinY = s.y;
+      if (s.y > sMaxY) sMaxY = s.y;
+      if (i > statStartIdx) {
+        const prev = this.samples[i - 1];
+        statTotalDist += Math.hypot(
+          (s.x - prev.x) / statMeanPalm,
+          (s.y - prev.y) / statMeanPalm,
+        );
+      }
+    }
+
+    const statDispX = statCount >= 2 ? (sMaxX - sMinX) / statMeanPalm : 0;
+    const statDispY = statCount >= 2 ? (sMaxY - sMinY) / statMeanPalm : 0;
+    const totalDisp = Math.hypot(statDispX, statDispY);
+    const statDurationSec = statDurationMs / 1000;
+    const meanSpeed = statTotalDist / Math.max(statDurationSec, 0.05);
+    const statScaleRatio =
+      statCount >= 2
+        ? last.palmSize / Math.max(statFirst.palmSize, 1e-4)
+        : 1;
+
+    // -----------------------------------------------------------------------
     // 2. Vertical Swipes (Up / Down) over 180..750ms window
     // -----------------------------------------------------------------------
-    const swipeWindow = this.samples.filter(
-      (s) => s.timestampMs >= currentNow - 750,
-    );
-    const swipeFirst = swipeWindow[0] ?? wFirst;
+    const swipeCutoff = currentNow - 750;
+    let swipeStartIdx = 0;
+    while (swipeStartIdx < count && this.samples[swipeStartIdx].timestampMs < swipeCutoff) {
+      swipeStartIdx += 1;
+    }
+    const swipeCount = count - swipeStartIdx;
+    const swipeFirst = this.samples[swipeStartIdx] ?? wFirst;
     const swipeDuration = wLast.timestampMs - swipeFirst.timestampMs;
     const netDx = (wLast.x - swipeFirst.x) / meanPalm;
     const netDy = (wLast.y - swipeFirst.y) / meanPalm;
-    const openRatioSwipe =
-      swipeWindow.filter((s) => s.extendedCount >= 3).length /
-      Math.max(1, swipeWindow.length);
+    let openSwipeFrames = 0;
+    for (let i = swipeStartIdx; i < count; i++) {
+      if (this.samples[i].extendedCount >= 3) openSwipeFrames += 1;
+    }
+    const openRatioSwipe = openSwipeFrames / Math.max(1, swipeCount);
 
     const verticalDominance = Math.abs(netDy) >= 1.65 * Math.max(Math.abs(netDx), 0.05);
 
     const swipeUpRaw =
       !isWaving &&
-      swipeWindow.length >= 4 &&
+      swipeCount >= 4 &&
       swipeDuration >= 160 &&
       openRatioSwipe >= 0.6 &&
       directionReversals <= 1 &&
@@ -325,7 +385,7 @@ export class TemporalMotionTracker {
 
     const swipeDownRaw =
       !isWaving &&
-      swipeWindow.length >= 4 &&
+      swipeCount >= 4 &&
       swipeDuration >= 160 &&
       openRatioSwipe >= 0.6 &&
       directionReversals <= 1 &&
@@ -338,29 +398,38 @@ export class TemporalMotionTracker {
     // -----------------------------------------------------------------------
     // 3. Palm Push Forward (Apparent palm span expansion ratio)
     // -----------------------------------------------------------------------
-    const pushWindow = this.samples.filter(
-      (s) => s.timestampMs >= currentNow - 820,
-    );
+    const pushCutoff = currentNow - 820;
+    let pushStartIdx = 0;
+    while (pushStartIdx < count && this.samples[pushStartIdx].timestampMs < pushCutoff) {
+      pushStartIdx += 1;
+    }
+    // Only compare scale across contiguous open-hand frames so prior pose transitions
+    // (e.g., Thumbs Up -> Open Palm) cannot trigger a spurious Palm Push ratio
+    while (pushStartIdx < count && this.samples[pushStartIdx].extendedCount < 4) {
+      pushStartIdx += 1;
+    }
+    const pushCount = count - pushStartIdx;
     let palmScaleRatio = 1;
     let palmPushScore = 0;
     let isPushingForward = false;
-    if (pushWindow.length >= 5) {
-      const earlySlice = pushWindow.slice(0, 2);
-      const lateSlice = pushWindow.slice(-2);
+    if (pushCount >= 5) {
       const earlyPalm =
-        earlySlice.reduce((sum, s) => sum + s.palmSize, 0) / earlySlice.length;
+        (this.samples[pushStartIdx].palmSize + this.samples[pushStartIdx + 1].palmSize) * 0.5;
       const latePalm =
-        lateSlice.reduce((sum, s) => sum + s.palmSize, 0) / lateSlice.length;
+        (this.samples[count - 2].palmSize + this.samples[count - 1].palmSize) * 0.5;
       const pushDuration =
-        pushWindow[pushWindow.length - 1].timestampMs - pushWindow[0].timestampMs;
+        this.samples[count - 1].timestampMs - this.samples[pushStartIdx].timestampMs;
       const pushDx = Math.abs(
-        (lateSlice[lateSlice.length - 1].x - earlySlice[0].x) / Math.max(earlyPalm, 1e-4),
+        (this.samples[count - 1].x - this.samples[pushStartIdx].x) / Math.max(earlyPalm, 1e-4),
       );
       const pushDy = Math.abs(
-        (lateSlice[lateSlice.length - 1].y - earlySlice[0].y) / Math.max(earlyPalm, 1e-4),
+        (this.samples[count - 1].y - this.samples[pushStartIdx].y) / Math.max(earlyPalm, 1e-4),
       );
-      const openRatioPush =
-        pushWindow.filter((s) => s.extendedCount >= 4).length / pushWindow.length;
+      let openPushFrames = 0;
+      for (let i = pushStartIdx; i < count; i++) {
+        if (this.samples[i].extendedCount >= 4) openPushFrames += 1;
+      }
+      const openRatioPush = openPushFrames / pushCount;
 
       palmScaleRatio = latePalm / Math.max(earlyPalm, 1e-4);
       if (
@@ -385,7 +454,8 @@ export class TemporalMotionTracker {
     // -----------------------------------------------------------------------
     let lastPoseState: 'open' | 'closed' | null = null;
     let openCloseTransitions = 0;
-    for (const s of this.samples) {
+    for (let i = 0; i < count; i++) {
+      const s = this.samples[i];
       const pose: 'open' | 'closed' | null = s.isOpenHand
         ? 'open'
         : s.isClosedFist
@@ -406,14 +476,13 @@ export class TemporalMotionTracker {
     // -----------------------------------------------------------------------
     // 5. Index Beckon Oscillation (Index extended <-> curled while M,R,P folded)
     // -----------------------------------------------------------------------
-    const beckonWindow = this.samples.filter(
-      (s) => s.timestampMs >= currentNow - 1800,
-    );
+    const beckonCutoff = currentNow - 1800;
     let lastIndexState: 'ext' | 'curl' | null = null;
     let indexCurlTransitions = 0;
     let mrpValidCount = 0;
-    for (const s of beckonWindow) {
-      if (!s.mrpFolded) continue;
+    for (let i = 0; i < count; i++) {
+      const s = this.samples[i];
+      if (s.timestampMs < beckonCutoff || !s.mrpFolded) continue;
       mrpValidCount += 1;
       const st: 'ext' | 'curl' | null =
         s.indexExt >= 0.6 ? 'ext' : s.indexExt <= 0.42 ? 'curl' : null;
@@ -433,45 +502,49 @@ export class TemporalMotionTracker {
     // -----------------------------------------------------------------------
     // 6. Circular Index Fingertip Trajectory (Kazuhito00 point-history inspired)
     // -----------------------------------------------------------------------
-    const circleWindow = this.samples.filter(
-      (s) =>
-        s.timestampMs >= currentNow - 1400 &&
-        s.mrpFolded &&
-        s.indexExt >= 0.52,
-    );
+    const circleCutoff = currentNow - 1400;
+    let circleCount = 0;
+    let cSumX = 0;
+    let cSumY = 0;
+    let cSumPalm = 0;
+    for (let i = 0; i < count; i++) {
+      const s = this.samples[i];
+      if (s.timestampMs >= circleCutoff && s.mrpFolded && s.indexExt >= 0.52) {
+        circleCount += 1;
+        cSumX += s.indexTipX;
+        cSumY += s.indexTipY;
+        cSumPalm += s.palmSize;
+      }
+    }
+
     let circleSweepDeg = 0;
     let circleRadius = 0;
     let circleScore = 0;
     let isCircling = false;
 
-    if (circleWindow.length >= 7) {
-      const cx =
-        circleWindow.reduce((sum, s) => sum + s.indexTipX, 0) /
-        circleWindow.length;
-      const cy =
-        circleWindow.reduce((sum, s) => sum + s.indexTipY, 0) /
-        circleWindow.length;
-      const cPalm =
-        circleWindow.reduce((sum, s) => sum + s.palmSize, 0) /
-        circleWindow.length;
+    if (circleCount >= 4) {
+      const cx = cSumX / circleCount;
+      const cy = cSumY / circleCount;
+      const cPalm = cSumPalm / circleCount;
 
       let radiusSum = 0;
       let totalSignedAngle = 0;
       let posSteps = 0;
       let negSteps = 0;
+      let prevRx = 0;
+      let prevRy = 0;
+      let hasPrev = false;
 
-      for (let i = 0; i < circleWindow.length; i++) {
-        const p = circleWindow[i];
+      for (let i = 0; i < count; i++) {
+        const p = this.samples[i];
+        if (p.timestampMs < circleCutoff || !p.mrpFolded || p.indexExt < 0.52) continue;
         const rx = (p.indexTipX - cx) / cPalm;
         const ry = (p.indexTipY - cy) / cPalm;
         radiusSum += Math.hypot(rx, ry);
 
-        if (i > 0) {
-          const prev = circleWindow[i - 1];
-          const px = (prev.indexTipX - cx) / cPalm;
-          const py = (prev.indexTipY - cy) / cPalm;
-          const cross = px * ry - py * rx;
-          const dot = px * rx + py * ry;
+        if (hasPrev) {
+          const cross = prevRx * ry - prevRy * rx;
+          const dot = prevRx * rx + prevRy * ry;
           const dTheta = Math.atan2(cross, dot);
           if (Math.abs(dTheta) > 0.03) {
             totalSignedAngle += dTheta;
@@ -479,9 +552,12 @@ export class TemporalMotionTracker {
             else negSteps += 1;
           }
         }
+        prevRx = rx;
+        prevRy = ry;
+        hasPrev = true;
       }
 
-      circleRadius = radiusSum / circleWindow.length;
+      circleRadius = radiusSum / circleCount;
       circleSweepDeg = (Math.abs(totalSignedAngle) * 180) / Math.PI;
       const totalDirSteps = posSteps + negSteps;
       const consistency =
@@ -489,7 +565,12 @@ export class TemporalMotionTracker {
           ? Math.max(posSteps, negSteps) / totalDirSteps
           : 0;
 
-      if (circleRadius >= 0.16 && circleSweepDeg >= 225 && consistency >= 0.72) {
+      if (
+        circleCount >= 7 &&
+        circleRadius >= 0.16 &&
+        circleSweepDeg >= 225 &&
+        consistency >= 0.72
+      ) {
         isCircling = true;
         circleScore = clamp01(
           0.62 +
@@ -513,7 +594,7 @@ export class TemporalMotionTracker {
     // -----------------------------------------------------------------------
     const driftPenalty = clamp01(1 - (totalDisp - 0.06) / (0.28 - 0.06));
     const speedPenalty = clamp01(1 - (meanSpeed - 0.15) / (0.85 - 0.15));
-    const durationGate = clamp01(windowDurationMs / STATIONARY_MIN_DURATION_MS);
+    const durationGate = clamp01(statDurationMs / STATIONARY_MIN_DURATION_MS);
     const stationaryScore = clamp01(
       durationGate * (0.6 * driftPenalty + 0.4 * speedPenalty),
     );
@@ -531,9 +612,10 @@ export class TemporalMotionTracker {
 
     const isStationary =
       !anyDynamicActive &&
-      windowDurationMs >= STATIONARY_MIN_DURATION_MS &&
+      statDurationMs >= STATIONARY_MIN_DURATION_MS &&
       totalDisp <= 0.24 &&
       meanSpeed <= 0.68 &&
+      Math.abs(statScaleRatio - 1) <= 0.16 &&
       stationaryScore >= 0.62;
 
     return {

@@ -31,9 +31,24 @@ async function createWithPaths(
     },
     runningMode: 'VIDEO',
     numHands: 2,
-    minHandDetectionConfidence: 0.55,
-    minHandPresenceConfidence: 0.55,
-    minTrackingConfidence: 0.55,
+    minHandDetectionConfidence: 0.52,
+    minHandPresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5,
+  });
+}
+
+export function isHandLandmarkerReady(): boolean {
+  return landmarkerInstance !== null;
+}
+
+/**
+ * Starts loading MediaPipe HandLandmarker in the background so it is warm
+ * before or alongside camera permission/startup. Safe to call repeatedly.
+ */
+export function preloadHandLandmarker(): void {
+  if (landmarkerInstance || initializationPromise) return;
+  void getHandLandmarker().catch(() => {
+    // Errors are surfaced cleanly when active detection requests the instance
   });
 }
 

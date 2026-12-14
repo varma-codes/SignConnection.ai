@@ -251,8 +251,20 @@ export type DetectionStatus =
   | 'ambiguous'
   | 'unknown';
 
+export type RecognitionPipelineState =
+  | 'INITIALIZING'
+  | 'WAITING_FOR_HAND'
+  | 'DETECTING_HAND'
+  | 'ANALYZING_GESTURE'
+  | 'VALIDATING_GESTURE'
+  | 'GESTURE_RECOGNIZED'
+  | 'WAITING_FOR_GESTURE_CHANGE'
+  | 'READY_FOR_NEXT_GESTURE'
+  | 'ERROR';
+
 export interface StabilizedRecognitionState {
   status: DetectionStatus;
+  pipelineState: RecognitionPipelineState;
   candidateGesture: GestureDefinition | null;
   confirmedGesture: GestureDefinition | null;
   confidence: number;
@@ -260,6 +272,8 @@ export interface StabilizedRecognitionState {
   handCount: number;
   message: string;
   shouldSpeakAndSave: boolean;
+  confirmationId: number;
+  recognitionLatencyMs: number | null;
   frameClassification: FrameClassification | null;
 }
 

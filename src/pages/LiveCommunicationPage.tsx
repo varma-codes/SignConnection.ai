@@ -6,7 +6,6 @@ import {
   CameraOff,
   Eye,
   EyeOff,
-  Hand,
   History,
   Pause,
   Play,
@@ -19,7 +18,8 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { GestureStabilizer } from '../cv/stabilizer';
-import { drawHandLandmarks } from '../cv/landmarkRenderer';
+import { startAdaptiveFrameLoop } from '../cv/frameLoop';
+import { clearHandLandmarks, drawHandLandmarks } from '../cv/landmarkRenderer';
 import { CATEGORY_LABELS, CATEGORY_ORDER } from '../data/gestures';
 import {
   getActiveGestures,
@@ -27,7 +27,11 @@ import {
   REGISTRY_UPDATED_EVENT,
 } from '../services/gestureRegistry';
 import { useCamera } from '../hooks/useCamera';
-import { detectHandsOnVideoFrame, getHandLandmarker } from '../services/mediapipe';
+import {
+  detectHandsOnVideoFrame,
+  getHandLandmarker,
+  preloadHandLandmarker,
+} from '../services/mediapipe';
 import {
   addHistoryRecord,
   HISTORY_UPDATED_EVENT,
@@ -35,17 +39,20 @@ import {
 } from '../services/historyStorage';
 import { useAuth } from '../context/AuthContext';
 import { useSpeech } from '../context/SpeechContext';
+import { ScanningIndicator } from '../components/ScanningIndicator';
 import { StatusBadge } from '../components/StatusBadge';
 import type {
   CommunicationHistoryRecord,
   GestureCategory,
   GestureDefinition,
   ModelStatus,
+  RecognitionPipelineState,
   StabilizedRecognitionState,
 } from '../types/gesture';
 
 const INITIAL_RECOGNITION: StabilizedRecognitionState = {
   status: 'idle',
+  pipelineState: 'INITIALIZING',
   candidateGesture: null,
   confirmedGesture: null,
   confidence: 0,
@@ -53,6 +60,8 @@ const INITIAL_RECOGNITION: StabilizedRecognitionState = {
   handCount: 0,
   message: 'Preparing camera and hand tracking...',
   shouldSpeakAndSave: false,
+  confirmationId: 0,
+  recognitionLatencyMs: null,
   frameClassification: null,
 };
 
@@ -105,6 +114,8 @@ export function LiveCommunicationPage() {
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
   );
+  const [hasSeenHandOnce, setHasSeenHandOnce] = useState(false);
+  const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
 
   const isPausedRef = useRef(isPaused);
   isPausedRef.current = isPaused;
@@ -116,6 +127,25 @@ export function LiveCommunicationPage() {
   userIdRef.current = user?.id ?? null;
   const activeGesturesRef = useRef(activeGestures);
   activeGesturesRef.current = activeGestures;
+
+  const hasSeenHandOnceRef = useRef(false);
+  const pipelineStateRef = useRef<RecognitionPipelineState>('INITIALIZING');
+  const lastHandledConfirmationIdRef = useRef(0);
+  const lastUiSnapshotRef = useRef<{
+    status: string;
+    pipelineState: RecognitionPipelineState;
+    handCount: number;
+    candidateId: string | null;
+    confirmedId: string | null;
+    confirmationId: number;
+    progressStep: number;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    // Warm up MediaPipe WASM + HandLandmarker immediately while camera starts
+    preloadHandLandmarker();
+  }, []);
 
   const refreshRecent = useCallback(async () => {
     const { records, warning } = await listHistory(user?.id ?? null);
@@ -154,41 +184,65 @@ export function LiveCommunicationPage() {
   useEffect(() => {
     if (cameraStatus !== 'active') {
       if (canvasRef.current) {
-        const ctx = canvasRef.current.getContext('2d');
-        ctx?.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+        clearHandLandmarks(canvasRef.current);
       }
       if (cameraStatus === 'stopped') {
         stabilizerRef.current.reset();
+        hasSeenHandOnceRef.current = false;
+        setHasSeenHandOnce(false);
+        setLastLatencyMs(null);
+        lastHandledConfirmationIdRef.current = 0;
+        lastUiSnapshotRef.current = null;
+        pipelineStateRef.current = 'WAITING_FOR_HAND';
         setRecognition((prev) => ({
           ...prev,
           status: 'idle',
+          pipelineState: 'WAITING_FOR_HAND',
           stabilityProgress: 0,
           handCount: 0,
           message: 'Camera stopped. Start the camera to resume recognition.',
         }));
+      } else if (
+        cameraStatus === 'denied' ||
+        cameraStatus === 'unavailable' ||
+        cameraStatus === 'unsupported' ||
+        cameraStatus === 'error'
+      ) {
+        pipelineStateRef.current = 'ERROR';
       }
       return;
     }
 
     let cancelled = false;
-    let rafId = 0;
+    let stopLoop: (() => void) | null = null;
 
     async function runLoop() {
       setModelStatus('loading');
       setModelError(null);
+      pipelineStateRef.current = 'INITIALIZING';
 
       try {
         const landmarker = await getHandLandmarker();
         if (cancelled) return;
         setModelStatus('ready');
+        pipelineStateRef.current = 'WAITING_FOR_HAND';
+        setRecognition((prev) => ({
+          ...prev,
+          status: 'no_hand',
+          pipelineState: 'WAITING_FOR_HAND',
+          message: 'Camera Ready',
+        }));
 
-        const tick = () => {
-          if (cancelled) return;
-          const video = videoRef.current;
-          const canvas = canvasRef.current;
+        const video = videoRef.current;
+        if (!video) return;
 
-          if (video && video.readyState >= 2 && video.videoWidth > 0) {
-            const now = performance.now();
+        stopLoop = startAdaptiveFrameLoop({
+          video,
+          isPaused: () => isPausedRef.current,
+          getPipelineState: () => pipelineStateRef.current,
+          onFrame: (now) => {
+            if (cancelled) return;
+            const canvas = canvasRef.current;
             const result = detectHandsOnVideoFrame(landmarker, video, now);
             const hands = result?.landmarks ?? [];
 
@@ -200,9 +254,13 @@ export function LiveCommunicationPage() {
                   videoHeight: video.videoHeight,
                 });
               } else {
-                const ctx = canvas.getContext('2d');
-                ctx?.clearRect(0, 0, canvas.width, canvas.height);
+                clearHandLandmarks(canvas);
               }
+            }
+
+            if (hands.length > 0 && !hasSeenHandOnceRef.current) {
+              hasSeenHandOnceRef.current = true;
+              setHasSeenHandOnce(true);
             }
 
             const aspectRatio = video.videoWidth / Math.max(1, video.videoHeight);
@@ -213,9 +271,52 @@ export function LiveCommunicationPage() {
               gestures: activeGesturesRef.current,
             });
 
-            setRecognition(nextState);
+            pipelineStateRef.current = nextState.pipelineState;
 
-            if (nextState.shouldSpeakAndSave && nextState.confirmedGesture) {
+            const prevSnap = lastUiSnapshotRef.current;
+            const progressStep =
+              nextState.status === 'stabilizing'
+                ? Math.round(nextState.stabilityProgress * 20)
+                : Math.round(nextState.stabilityProgress);
+            const candidateId = nextState.candidateGesture?.id ?? null;
+            const confirmedId = nextState.confirmedGesture?.id ?? null;
+
+            const shouldUpdateUi =
+              !prevSnap ||
+              prevSnap.status !== nextState.status ||
+              prevSnap.pipelineState !== nextState.pipelineState ||
+              prevSnap.handCount !== nextState.handCount ||
+              prevSnap.candidateId !== candidateId ||
+              prevSnap.confirmedId !== confirmedId ||
+              prevSnap.confirmationId !== nextState.confirmationId ||
+              (nextState.status === 'stabilizing' &&
+                prevSnap.progressStep !== progressStep) ||
+              ((nextState.status === 'unknown' || nextState.status === 'ambiguous') &&
+                prevSnap.message !== nextState.message);
+
+            if (shouldUpdateUi) {
+              lastUiSnapshotRef.current = {
+                status: nextState.status,
+                pipelineState: nextState.pipelineState,
+                handCount: nextState.handCount,
+                candidateId,
+                confirmedId,
+                confirmationId: nextState.confirmationId,
+                progressStep,
+                message: nextState.message,
+              };
+              setRecognition(nextState);
+            }
+
+            if (
+              nextState.shouldSpeakAndSave &&
+              nextState.confirmedGesture &&
+              nextState.confirmationId !== lastHandledConfirmationIdRef.current
+            ) {
+              lastHandledConfirmationIdRef.current = nextState.confirmationId;
+              if (nextState.recognitionLatencyMs !== null) {
+                setLastLatencyMs(nextState.recognitionLatencyMs);
+              }
               const gesture = nextState.confirmedGesture;
               markGestureRecentlyUsed(gesture.id);
               if (gesture.speakable) {
@@ -234,14 +335,11 @@ export function LiveCommunicationPage() {
                 if (res.warning) setStorageWarning(res.warning);
               });
             }
-          }
-
-          rafId = window.requestAnimationFrame(tick);
-        };
-
-        rafId = window.requestAnimationFrame(tick);
+          },
+        });
       } catch (err) {
         if (!cancelled) {
+          pipelineStateRef.current = 'ERROR';
           setModelStatus('error');
           setModelError(
             err instanceof Error
@@ -256,7 +354,7 @@ export function LiveCommunicationPage() {
 
     return () => {
       cancelled = true;
-      if (rafId) window.cancelAnimationFrame(rafId);
+      stopLoop?.();
     };
   }, [cameraStatus, isMirrored, modelRetryNonce, videoRef]);
 
@@ -284,8 +382,14 @@ export function LiveCommunicationPage() {
   const handleTogglePause = () => {
     setIsPaused((prev) => {
       const next = !prev;
+      if (next && canvasRef.current) {
+        clearHandLandmarks(canvasRef.current);
+      }
       if (!next) {
         stabilizerRef.current.reset();
+        lastHandledConfirmationIdRef.current = 0;
+        lastUiSnapshotRef.current = null;
+        pipelineStateRef.current = 'WAITING_FOR_HAND';
       }
       return next;
     });
@@ -539,36 +643,21 @@ export function LiveCommunicationPage() {
               )}
             </div>
 
-            {/* Stability & Recognition Progress Footer */}
-            <div className="border-t border-slate-800 bg-slate-900 px-4 py-3 text-xs text-slate-200 sm:text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Hand className="h-4 w-4 text-sky-400" aria-hidden="true" />
-                  <span className="font-medium">{recognition.message}</span>
-                </div>
-                {recognition.stabilityProgress > 0 && recognition.status === 'stabilizing' && (
-                  <span className="font-bold text-teal-300">
-                    {Math.round(recognition.stabilityProgress * 100)}%
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className={`h-full rounded-full transition-all duration-150 ${
-                    recognition.status === 'confirmed' || recognition.status === 'cooldown'
-                      ? 'bg-emerald-400'
-                      : recognition.status === 'unknown' ||
-                          recognition.status === 'ambiguous'
-                        ? 'bg-amber-400'
-                        : 'bg-sky-400'
-                  }`}
-                  style={{
-                    width: `${Math.round(recognition.stabilityProgress * 100)}%`,
-                  }}
-                />
-              </div>
-            </div>
+            {/* Smart Scanning & Recognition Status Indicator */}
+            <ScanningIndicator
+              cameraStatus={cameraStatus}
+              modelStatus={modelStatus}
+              isPaused={isPaused}
+              hasSeenHandOnce={hasSeenHandOnce}
+              pipelineState={recognition.pipelineState}
+              detectionStatus={recognition.status}
+              handCount={recognition.handCount}
+              stabilityProgress={recognition.stabilityProgress}
+              candidateGesture={recognition.candidateGesture}
+              confirmedGesture={recognition.confirmedGesture}
+              lastLatencyMs={lastLatencyMs}
+              statusMessage={recognition.message}
+            />
           </div>
 
           {/* Camera & Detection Controls */}
@@ -654,29 +743,35 @@ export function LiveCommunicationPage() {
               </span>
               <StatusBadge
                 tone={
+                  recognition.pipelineState === 'GESTURE_RECOGNIZED' ||
                   recognition.status === 'confirmed'
                     ? 'success'
                     : recognition.status === 'unknown' ||
                         recognition.status === 'ambiguous'
                       ? 'warning'
-                      : recognition.status === 'cooldown'
+                      : recognition.pipelineState === 'WAITING_FOR_GESTURE_CHANGE' ||
+                          recognition.status === 'cooldown'
                         ? 'teal'
                         : 'info'
                 }
               >
-                {recognition.status === 'confirmed'
-                  ? 'Confirmed'
+                {recognition.pipelineState === 'GESTURE_RECOGNIZED' ||
+                recognition.status === 'confirmed'
+                  ? 'Gesture Recognized!'
                   : recognition.status === 'ambiguous'
                     ? 'Uncertain / Try Again'
                     : recognition.status === 'unknown'
                       ? 'Not Recognized'
-                      : recognition.status === 'stabilizing'
-                        ? 'Detecting...'
-                        : recognition.status === 'cooldown'
-                          ? 'Holding Gesture'
-                          : recognition.status === 'paused'
-                            ? 'Paused'
-                            : 'Ready'}
+                      : recognition.pipelineState === 'WAITING_FOR_GESTURE_CHANGE' ||
+                          recognition.status === 'cooldown'
+                        ? 'Waiting for Next Gesture'
+                        : recognition.pipelineState === 'DETECTING_HAND'
+                          ? 'Detecting Hand...'
+                          : recognition.status === 'stabilizing'
+                            ? 'Analyzing Gesture...'
+                            : recognition.status === 'paused'
+                              ? 'Paused'
+                              : 'Camera Ready'}
               </StatusBadge>
             </div>
 
@@ -694,7 +789,7 @@ export function LiveCommunicationPage() {
                   <p className="text-xl font-extrabold text-amber-900 sm:text-2xl">
                     {recognition.status === 'ambiguous'
                       ? recognition.message
-                      : 'Gesture not recognized. Please try again.'}
+                      : 'Gesture Not Recognized – Please Try Again.'}
                   </p>
                   <p className="gt-text-muted text-sm text-slate-600">
                     Hold one of the {activeGestures.length} supported gestures clearly inside the frame.

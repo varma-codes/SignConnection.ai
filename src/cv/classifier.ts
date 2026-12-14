@@ -166,7 +166,7 @@ function evaluateTemporalGate(
           (temporal.isBeckoning ||
             temporal.isCircling ||
             temporal.indexCurlTransitions >= 1 ||
-            temporal.circleSweepDeg >= 95));
+            (temporal.circleSweepDeg >= 75 && temporal.circleRadius >= 0.14)));
 
       if (!temporal.isStationary || blockedByMotion) {
         return { pass: false, weight: 0.38, score: 0 };
@@ -216,7 +216,7 @@ function evaluateTemporalGate(
         (temporal.isBeckoning ||
           temporal.isCircling ||
           temporal.indexCurlTransitions >= 1 ||
-          temporal.circleSweepDeg >= 95)
+          (temporal.circleSweepDeg >= 75 && temporal.circleRadius >= 0.14))
       ) {
         return { pass: false, weight: 0, score: 0 };
       }
@@ -430,28 +430,32 @@ export function classifyLandmarks(
   landmarks: LandmarkPoint[],
   temporal: TemporalWaveMetrics = ZERO_TEMPORAL,
   aspectRatio = 1,
-  options: { mirrored?: boolean; gestures?: GestureDefinition[] } = {},
+  options: {
+    mirrored?: boolean;
+    gestures?: GestureDefinition[];
+    precomputed?: { features: FingerAnalysis; normalized: LandmarkPoint[] };
+  } = {},
 ): FrameClassification {
-  const { features, normalized } = extractFingerAnalysis(
-    landmarks,
-    aspectRatio,
-    options.mirrored ?? false,
-  );
+  const { features, normalized } =
+    options.precomputed ??
+    extractFingerAnalysis(landmarks, aspectRatio, options.mirrored ?? false);
   const candidates = options.gestures ?? getActiveGestures();
 
   const scores: Record<string, number> = {};
-  const ranked: Array<{ gesture: GestureDefinition; score: number }> = [];
+  let best: { gesture: GestureDefinition; score: number } | undefined;
+  let second: { gesture: GestureDefinition; score: number } | undefined;
 
-  for (const gesture of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    const gesture = candidates[i];
     const score = scoreGestureDefinition(gesture, features, normalized, temporal);
     scores[gesture.id] = score;
-    ranked.push({ gesture, score });
+    if (!best || score > best.score) {
+      second = best;
+      best = { gesture, score };
+    } else if (!second || score > second.score) {
+      second = { gesture, score };
+    }
   }
-
-  ranked.sort((a, b) => b.score - a.score);
-
-  const best = ranked[0];
-  const second = ranked[1];
 
   if (best && best.score >= best.gesture.confidenceThreshold) {
     // Disambiguation guard: if a second gesture is almost tied in score, avoid false guess
