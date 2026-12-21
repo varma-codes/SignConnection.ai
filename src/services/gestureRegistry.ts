@@ -17,7 +17,7 @@ const MAX_RECENT_GESTURES = 8;
 
 export const REGISTRY_UPDATED_EVENT = 'aigesturetalk:registry-updated';
 
-interface PersistedRegistryState {
+export interface PersistedRegistryState {
   overrides: Record<string, Partial<GestureDefinition>>;
   customGestures: GestureDefinition[];
 }
@@ -32,10 +32,12 @@ function invalidateRegistryCache(): void {
   cachedActiveGestures = null;
 }
 
-function emitRegistryUpdated(): void {
+function emitRegistryUpdated(source: 'local' | 'remote' = 'local'): void {
   invalidateRegistryCache();
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(REGISTRY_UPDATED_EVENT));
+    window.dispatchEvent(
+      new CustomEvent(REGISTRY_UPDATED_EVENT, { detail: { source } }),
+    );
   }
 }
 
@@ -364,4 +366,76 @@ export function markGestureRecentlyUsed(id: GestureId): GestureId[] {
   }
   emitRegistryUpdated();
   return next;
+}
+
+export function exportRegistrySnapshot(): PersistedRegistryState {
+  return readPersistedState();
+}
+
+export function applyRemoteRegistrySnapshot(
+  remote: Partial<PersistedRegistryState>,
+): void {
+  if (typeof window === 'undefined') return;
+  const local = readPersistedState();
+  const mergedOverrides: Record<string, Partial<GestureDefinition>> = {
+    ...local.overrides,
+    ...(remote.overrides && typeof remote.overrides === 'object'
+      ? remote.overrides
+      : {}),
+  };
+
+  const customById = new Map<string, GestureDefinition>();
+  for (const item of local.customGestures) {
+    customById.set(item.id, item);
+  }
+  if (Array.isArray(remote.customGestures)) {
+    for (const item of remote.customGestures) {
+      if (item && typeof item.id === 'string') {
+        customById.set(item.id, item);
+      }
+    }
+  }
+
+  try {
+    window.localStorage.setItem(
+      REGISTRY_STORAGE_KEY,
+      JSON.stringify({
+        overrides: mergedOverrides,
+        customGestures: Array.from(customById.values()),
+      }),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+  emitRegistryUpdated('remote');
+}
+
+export function mergeRemotePreferencesLists(
+  remoteFavorites: string[],
+  remoteRecent: string[],
+): void {
+  if (typeof window === 'undefined') return;
+  const localFav = getFavoriteGestureIds();
+  const mergedFav = Array.from(
+    new Set([...localFav, ...remoteFavorites]),
+  ) as GestureId[];
+
+  const localRecent = getRecentlyUsedGestureIds();
+  const mergedRecent = Array.from(
+    new Set([...localRecent, ...remoteRecent]),
+  ).slice(0, MAX_RECENT_GESTURES) as GestureId[];
+
+  try {
+    window.localStorage.setItem(
+      FAVORITES_STORAGE_KEY,
+      JSON.stringify(mergedFav),
+    );
+    window.localStorage.setItem(
+      RECENTLY_USED_STORAGE_KEY,
+      JSON.stringify(mergedRecent),
+    );
+  } catch {
+    // Ignore storage errors
+  }
+  emitRegistryUpdated('remote');
 }

@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -13,6 +14,7 @@ import {
   type SpeechOptions,
   type SpeechResult,
 } from '../services/speech';
+import { PREFERENCES_LOCAL_CHANGED_EVENT } from './AccessibilityContext';
 
 const STORAGE_KEY = 'aigesturetalk_speech_v1';
 
@@ -35,6 +37,8 @@ interface SpeechContextValue {
   setAutoSpeak: (enabled: boolean) => void;
   setVoiceURI: (voiceURI: string | null) => void;
   setRate: (rate: number) => void;
+  unlockMobileSpeech: () => void;
+  applyRemoteSpeechOptions: (next: Partial<SpeechOptions>) => void;
 }
 
 const SpeechContext = createContext<SpeechContextValue | null>(null);
@@ -66,6 +70,8 @@ export function SpeechProvider({ children }: { children: React.ReactNode }) {
   );
   const [isSpeaking, setIsSpeaking] = useState(false);
   const isSupported = isSpeechSynthesisSupported();
+  const skipNextSyncEmitRef = useRef(true);
+  const speechUnlockedRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -73,6 +79,11 @@ export function SpeechProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore storage failures
     }
+    if (skipNextSyncEmitRef.current) {
+      skipNextSyncEmitRef.current = false;
+      return;
+    }
+    window.dispatchEvent(new CustomEvent(PREFERENCES_LOCAL_CHANGED_EVENT));
   }, [options]);
 
   useEffect(() => {
@@ -83,6 +94,32 @@ export function SpeechProvider({ children }: { children: React.ReactNode }) {
     return () => {
       window.speechSynthesis?.removeEventListener?.('voiceschanged', refreshVoices);
     };
+  }, [isSupported]);
+
+  /**
+   * Mobile browsers (iOS Safari & Android Chrome) frequently block SpeechSynthesis
+   * until an utterance is triggered inside a user interaction. Calling this inside a
+   * button tap warms up the browser audio session without audible output.
+   */
+  const unlockMobileSpeech = useCallback(() => {
+    if (!isSupported || speechUnlockedRef.current) return;
+    speechUnlockedRef.current = true;
+    try {
+      if (
+        window.speechSynthesis.paused &&
+        typeof window.speechSynthesis.resume === 'function'
+      ) {
+        window.speechSynthesis.resume();
+      }
+      if (!window.speechSynthesis.speaking) {
+        const silent = new window.SpeechSynthesisUtterance(' ');
+        silent.volume = 0;
+        silent.rate = 2;
+        window.speechSynthesis.speak(silent);
+      }
+    } catch {
+      // Ignore browser speech unlock errors
+    }
   }, [isSupported]);
 
   const speak = useCallback(
@@ -119,6 +156,7 @@ export function SpeechProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleMute = useCallback(() => {
+    unlockMobileSpeech();
     setOptions((prev) => {
       const nextMuted = !prev.muted;
       if (nextMuted) {
@@ -127,7 +165,7 @@ export function SpeechProvider({ children }: { children: React.ReactNode }) {
       }
       return { ...prev, muted: nextMuted };
     });
-  }, []);
+  }, [unlockMobileSpeech]);
 
   const setAutoSpeak = useCallback((enabled: boolean) => {
     setOptions((prev) => ({ ...prev, autoSpeak: enabled }));
@@ -139,6 +177,23 @@ export function SpeechProvider({ children }: { children: React.ReactNode }) {
 
   const setRate = useCallback((rate: number) => {
     setOptions((prev) => ({ ...prev, rate }));
+  }, []);
+
+  const applyRemoteSpeechOptions = useCallback((next: Partial<SpeechOptions>) => {
+    skipNextSyncEmitRef.current = true;
+    setOptions((prev) => ({
+      muted: next.muted !== undefined ? Boolean(next.muted) : prev.muted,
+      autoSpeak:
+        next.autoSpeak !== undefined ? Boolean(next.autoSpeak) : prev.autoSpeak,
+      voiceURI:
+        next.voiceURI === null || typeof next.voiceURI === 'string'
+          ? next.voiceURI
+          : prev.voiceURI,
+      rate:
+        typeof next.rate === 'number' && next.rate >= 0.6 && next.rate <= 1.5
+          ? next.rate
+          : prev.rate,
+    }));
   }, []);
 
   return (
@@ -155,6 +210,8 @@ export function SpeechProvider({ children }: { children: React.ReactNode }) {
         setAutoSpeak,
         setVoiceURI,
         setRate,
+        unlockMobileSpeech,
+        applyRemoteSpeechOptions,
       }}
     >
       {children}

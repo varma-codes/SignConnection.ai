@@ -1,7 +1,9 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { AccessibilitySettings } from '../types/gesture';
 
 const STORAGE_KEY = 'aigesturetalk_a11y_v1';
+const HAPTICS_STORAGE_KEY = 'aigesturetalk_haptics_v1';
+export const PREFERENCES_LOCAL_CHANGED_EVENT = 'aigesturetalk:preferences-local-changed';
 
 const DEFAULT_SETTINGS: AccessibilitySettings = {
   highContrast: false,
@@ -11,10 +13,16 @@ const DEFAULT_SETTINGS: AccessibilitySettings = {
 
 interface AccessibilityContextValue {
   settings: AccessibilitySettings;
+  hapticsEnabled: boolean;
   toggleHighContrast: () => void;
   toggleLargeText: () => void;
   toggleReducedMotion: () => void;
+  toggleHaptics: () => void;
   resetSettings: () => void;
+  applyRemoteAccessibility: (
+    nextSettings: Partial<AccessibilitySettings>,
+    remoteHaptics?: boolean,
+  ) => void;
 }
 
 const AccessibilityContext = createContext<AccessibilityContextValue | null>(null);
@@ -40,8 +48,20 @@ function loadInitialSettings(): AccessibilitySettings {
   }
 }
 
+function loadInitialHaptics(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(HAPTICS_STORAGE_KEY);
+    return raw === null ? true : raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
 export function AccessibilityProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AccessibilitySettings>(loadInitialSettings);
+  const [hapticsEnabled, setHapticsEnabled] = useState<boolean>(loadInitialHaptics);
+  const skipNextSyncEmitRef = useRef(true);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -51,20 +71,58 @@ export function AccessibilityProvider({ children }: { children: React.ReactNode 
 
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      window.localStorage.setItem(HAPTICS_STORAGE_KEY, String(hapticsEnabled));
     } catch {
       // Ignore storage quota errors
     }
-  }, [settings]);
+
+    if (skipNextSyncEmitRef.current) {
+      skipNextSyncEmitRef.current = false;
+      return;
+    }
+
+    window.dispatchEvent(new CustomEvent(PREFERENCES_LOCAL_CHANGED_EVENT));
+  }, [hapticsEnabled, settings]);
+
+  const applyRemoteAccessibility = useCallback(
+    (nextSettings: Partial<AccessibilitySettings>, remoteHaptics?: boolean) => {
+      skipNextSyncEmitRef.current = true;
+      setSettings((prev) => ({
+        highContrast:
+          nextSettings.highContrast !== undefined
+            ? Boolean(nextSettings.highContrast)
+            : prev.highContrast,
+        largeText:
+          nextSettings.largeText !== undefined
+            ? Boolean(nextSettings.largeText)
+            : prev.largeText,
+        reducedMotion:
+          nextSettings.reducedMotion !== undefined
+            ? Boolean(nextSettings.reducedMotion)
+            : prev.reducedMotion,
+      }));
+      if (typeof remoteHaptics === 'boolean') {
+        setHapticsEnabled(remoteHaptics);
+      }
+    },
+    [],
+  );
 
   const value: AccessibilityContextValue = {
     settings,
+    hapticsEnabled,
     toggleHighContrast: () =>
       setSettings((prev) => ({ ...prev, highContrast: !prev.highContrast })),
     toggleLargeText: () =>
       setSettings((prev) => ({ ...prev, largeText: !prev.largeText })),
     toggleReducedMotion: () =>
       setSettings((prev) => ({ ...prev, reducedMotion: !prev.reducedMotion })),
-    resetSettings: () => setSettings(DEFAULT_SETTINGS),
+    toggleHaptics: () => setHapticsEnabled((prev) => !prev),
+    resetSettings: () => {
+      setSettings(DEFAULT_SETTINGS);
+      setHapticsEnabled(true);
+    },
+    applyRemoteAccessibility,
   };
 
   return (

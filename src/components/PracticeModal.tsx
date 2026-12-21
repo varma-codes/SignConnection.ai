@@ -20,6 +20,8 @@ import {
   preloadHandLandmarker,
 } from '../services/mediapipe';
 import { useSpeech } from '../context/SpeechContext';
+import { useAccessibility } from '../context/AccessibilityContext';
+import { triggerHapticFeedback, useScreenOrientation } from '../services/deviceCapabilities';
 import type {
   GestureDefinition,
   ModelStatus,
@@ -84,7 +86,9 @@ export function PracticeModal({
     switchCamera,
   } = useCamera({ autoStart: Boolean(gesture) });
 
-  const { speak, isSupported: speechSupported } = useSpeech();
+  const { speak, unlockMobileSpeech, isSupported: speechSupported } = useSpeech();
+  const { hapticsEnabled } = useAccessibility();
+  const { isPortrait } = useScreenOrientation();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stabilizerRef = useRef(new GestureStabilizer());
@@ -105,6 +109,8 @@ export function PracticeModal({
   );
   const [detectedOther, setDetectedOther] = useState<string | null>(null);
 
+  const hapticsEnabledRef = useRef(hapticsEnabled);
+  hapticsEnabledRef.current = hapticsEnabled;
   const speakEnabledRef = useRef(speakPracticeResult);
   speakEnabledRef.current = speakPracticeResult;
   const onLiveVerifiedRef = useRef(onLiveVerified);
@@ -253,6 +259,7 @@ export function PracticeModal({
                       `Correct! ${gesture.name} recognized (${pct}% confidence).`,
                     );
                     onLiveVerifiedRef.current?.(gesture, stabilized.confidence);
+                    triggerHapticFeedback(hapticsEnabledRef.current, 35);
                     if (speakEnabledRef.current) {
                       speak(gesture.message, { unmuteIfMuted: true });
                     }
@@ -316,12 +323,12 @@ export function PracticeModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-3 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/70 p-0 backdrop-blur-xs sm:items-center sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="practice-modal-title"
     >
-      <div className="gt-card flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+      <div className="gt-card gt-safe-bottom flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
@@ -405,14 +412,17 @@ export function PracticeModal({
                   aria-label="Speak practice result automatically"
                   aria-checked={speakPracticeResult}
                   disabled={!speechSupported}
-                  onClick={() => setSpeakPracticeResult((prev) => !prev)}
-                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
+                  onClick={() => {
+                    unlockMobileSpeech();
+                    setSpeakPracticeResult((prev) => !prev);
+                  }}
+                  className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition ${
                     speakPracticeResult ? 'bg-sky-700' : 'bg-slate-300'
                   } disabled:opacity-50`}
                 >
                   <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                      speakPracticeResult ? 'translate-x-6' : 'translate-x-1'
+                    className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
+                      speakPracticeResult ? 'translate-x-7' : 'translate-x-1'
                     }`}
                   />
                 </button>
@@ -448,7 +458,7 @@ export function PracticeModal({
                 <button
                   type="button"
                   onClick={handleRetry}
-                  className="gt-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  className="gt-btn-secondary inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   Retry
@@ -457,7 +467,7 @@ export function PracticeModal({
                   <button
                     type="button"
                     onClick={() => void switchCamera()}
-                    className="gt-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    className="gt-btn-secondary inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                   >
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                     Flip Camera
@@ -467,7 +477,11 @@ export function PracticeModal({
             </div>
 
             {/* Video viewport */}
-            <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-900">
+            <div
+              className={`relative w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 ${
+                isPortrait ? 'aspect-[4/5] max-h-[38dvh] sm:aspect-video sm:max-h-none' : 'aspect-video'
+              }`}
+            >
               <video
                 ref={videoRef}
                 playsInline
@@ -496,7 +510,10 @@ export function PracticeModal({
                   </p>
                   <button
                     type="button"
-                    onClick={() => void startCamera()}
+                    onClick={() => {
+                      unlockMobileSpeech();
+                      void startCamera();
+                    }}
                     className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500"
                   >
                     <Camera className="h-4 w-4" aria-hidden="true" />

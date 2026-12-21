@@ -84,6 +84,12 @@ export function speakEnglishText(
   try {
     // Prevent overlapping speech by cancelling any active or queued utterances
     window.speechSynthesis.cancel();
+    if (
+      window.speechSynthesis.paused &&
+      typeof window.speechSynthesis.resume === 'function'
+    ) {
+      window.speechSynthesis.resume();
+    }
 
     const utterance = new window.SpeechSynthesisUtterance(trimmed);
     const englishVoices = getEnglishVoices();

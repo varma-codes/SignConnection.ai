@@ -2,6 +2,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AccessibilityProvider } from './context/AccessibilityContext';
 import { AuthProvider } from './context/AuthContext';
 import { SpeechProvider } from './context/SpeechContext';
+import { SyncProvider } from './context/SyncContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { AuthModal } from './components/AuthModal';
@@ -16,7 +17,7 @@ export function AppShell() {
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       <Navbar />
-      <main id="main-content" className="flex-1">
+      <main id="main-content" className="flex-1 pb-20 lg:pb-0">
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/live" element={<LiveCommunicationPage />} />
@@ -38,9 +39,11 @@ export default function App() {
     <AccessibilityProvider>
       <AuthProvider>
         <SpeechProvider>
-          <BrowserRouter>
-            <AppShell />
-          </BrowserRouter>
+          <SyncProvider>
+            <BrowserRouter>
+              <AppShell />
+            </BrowserRouter>
+          </SyncProvider>
         </SpeechProvider>
       </AuthProvider>
     </AccessibilityProvider>

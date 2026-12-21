@@ -928,11 +928,11 @@ export function AdminGesturesPage() {
       )}
 
       {/* Category Filter Bar */}
-      <div className="flex flex-wrap gap-2">
+      <div className="gt-no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
         <button
           type="button"
           onClick={() => setCategoryFilter('all')}
-          className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-bold ${
+          className={`min-h-[44px] shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold ${
             categoryFilter === 'all'
               ? 'bg-sky-700 text-white'
               : 'border border-slate-200 bg-white text-slate-700'
@@ -945,7 +945,7 @@ export function AdminGesturesPage() {
             key={cat}
             type="button"
             onClick={() => setCategoryFilter(cat)}
-            className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-bold ${
+            className={`min-h-[44px] shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold ${
               categoryFilter === cat
                 ? 'bg-sky-700 text-white'
                 : 'border border-slate-200 bg-white text-slate-700'
@@ -1058,7 +1058,7 @@ export function AdminGesturesPage() {
                   type="button"
                   onClick={() => handleRunValidation(g)}
                   disabled={g.recognitionMethod === 'experimental'}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:opacity-45"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:opacity-45"
                 >
                   <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
                   Run Validation
@@ -1068,7 +1068,7 @@ export function AdminGesturesPage() {
                   type="button"
                   onClick={() => setCameraTestGesture(g)}
                   disabled={g.recognitionMethod === 'experimental'}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-45"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-45"
                 >
                   <Camera className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
                   Live Test
@@ -1077,7 +1077,7 @@ export function AdminGesturesPage() {
                 <button
                   type="button"
                   onClick={() => openEditForm(g)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100"
                 >
                   <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                   Edit
@@ -1086,7 +1086,7 @@ export function AdminGesturesPage() {
                 <button
                   type="button"
                   onClick={() => handleToggleActive(g)}
-                  className={`min-h-[40px] rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                  className={`min-h-[44px] rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                     g.active
                       ? 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                       : g.testingStatus === 'verified'
@@ -1102,7 +1102,7 @@ export function AdminGesturesPage() {
                     type="button"
                     onClick={() => handleDeleteCustom(g)}
                     aria-label={`Delete ${g.name}`}
-                    className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-rose-700 hover:bg-rose-100"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-rose-700 hover:bg-rose-100"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>

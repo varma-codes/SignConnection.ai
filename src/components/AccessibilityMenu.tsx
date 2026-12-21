@@ -60,7 +60,7 @@ export function AccessibilityMenu() {
         <div
           role="dialog"
           aria-label="Accessibility Settings"
-          className="gt-card absolute right-0 z-50 mt-2 w-72 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
+          className="gt-card absolute right-0 z-50 mt-2 w-[min(18rem,calc(100vw-1.5rem))] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
         >
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900">Accessibility Options</h2>

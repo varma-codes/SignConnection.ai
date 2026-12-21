@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import {
   Camera,
+  CheckCircle2,
   Cpu,
   Database,
   EyeOff,
@@ -9,26 +10,77 @@ import {
   ShieldCheck,
   Smartphone,
   Volume2,
+  XCircle,
 } from 'lucide-react';
 import { getActiveGestures } from '../services/gestureRegistry';
+import { getBrowserCapabilities } from '../services/deviceCapabilities';
+import { useSync } from '../context/SyncContext';
 
 export function AboutPrivacyPage() {
   const activeCount = getActiveGestures().length;
+  const caps = getBrowserCapabilities();
+  const { isOnline } = useSync();
+
+  const capabilityItems = [
+    {
+      label: 'HTTPS / Secure Context',
+      supported: caps.isSecureContext,
+      note: caps.isSecureContext
+        ? 'Required for mobile & desktop camera access'
+        : 'Open via HTTPS or localhost for camera support',
+    },
+    {
+      label: 'Live Camera (MediaDevices)',
+      supported: caps.cameraSupported,
+      note: caps.cameraSupported
+        ? 'Local browser camera access available'
+        : 'Camera API unavailable in current environment',
+    },
+    {
+      label: 'Text-to-Speech (Web Speech)',
+      supported: caps.speechSupported,
+      note: caps.speechSupported
+        ? 'English voice synthesis available'
+        : 'Text & symbol output still work normally',
+    },
+    {
+      label: 'Vibration Feedback (Haptics)',
+      supported: caps.vibrationSupported,
+      note: caps.vibrationSupported
+        ? 'Tactile confirmation enabled on supported mobile browsers'
+        : 'Not supported by this browser (e.g. desktop / iOS Safari)',
+    },
+    {
+      label: 'Fullscreen / Expanded Mode',
+      supported: caps.fullscreenSupported,
+      note: caps.fullscreenSupported
+        ? 'Fullscreen API available'
+        : 'Uses responsive expanded viewport fallback',
+    },
+    {
+      label: 'PWA & Static Asset Caching',
+      supported: caps.serviceWorkerSupported,
+      note: caps.serviceWorkerSupported
+        ? 'Supports home-screen app launch without caching private history or video'
+        : 'Standard browser tab mode',
+    },
+  ];
+
   return (
-    <div className="mx-auto max-w-5xl space-y-10 px-4 py-8 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-5xl space-y-8 px-4 py-6 sm:space-y-10 sm:px-6 sm:py-8 lg:px-8">
       {/* Header */}
       <header className="space-y-3">
         <div className="inline-flex items-center gap-2 rounded-full border border-teal-200 bg-teal-50 px-3.5 py-1 text-xs font-bold text-teal-800">
           <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
           Privacy, Architecture &amp; Accessibility
         </div>
-        <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
           About AI GestureTalk &amp; Privacy Commitment
         </h1>
-        <p className="gt-text-muted max-w-3xl text-base leading-relaxed text-slate-600">
-          AI GestureTalk is an assistive communication platform designed to give people
-          who cannot speak a fast, dignified, and private way to express everyday
-          messages using simple hand gestures.
+        <p className="gt-text-muted max-w-3xl text-sm leading-relaxed text-slate-600 sm:text-base">
+          AI GestureTalk is a mobile-first assistive communication website designed to
+          give people who cannot speak a fast, dignified, and private way to express
+          everyday messages using hand gestures on phones, tablets, and computers.
         </p>
       </header>
 
@@ -36,7 +88,7 @@ export function AboutPrivacyPage() {
       <section aria-labelledby="privacy-guarantees-heading" className="space-y-4">
         <h2
           id="privacy-guarantees-heading"
-          className="text-2xl font-extrabold text-slate-900"
+          className="text-xl font-extrabold text-slate-900 sm:text-2xl"
         >
           Camera &amp; Data Privacy Guarantees
         </h2>
@@ -76,14 +128,13 @@ export function AboutPrivacyPage() {
               <Database className="h-5 w-5" aria-hidden="true" />
             </div>
             <h3 className="mt-4 text-lg font-bold text-slate-900">
-              Guest Mode by Default + Row-Level Security
+              One Shared Website Backend + Row-Level Security
             </h3>
             <p className="gt-text-muted mt-2 text-sm leading-relaxed text-slate-600">
-              Use AI GestureTalk immediately without registering. In Guest Mode,
-              recognized text logs stay in your browser&apos;s local storage. When optional
-              Supabase sync is configured and you sign in, PostgreSQL Row Level Security
-              (RLS) ensures only your authenticated account can read, insert, or delete
-              your text history.
+              Use AI GestureTalk immediately in Guest Mode, or sign in across mobile and
+              desktop browsers using the same shared Supabase backend. PostgreSQL Row Level
+              Security (RLS) ensures only your authenticated account can read or modify your
+              communication history, preferences, and custom gestures.
             </p>
           </div>
 
@@ -92,15 +143,72 @@ export function AboutPrivacyPage() {
               <Lock className="h-5 w-5" aria-hidden="true" />
             </div>
             <h3 className="mt-4 text-lg font-bold text-slate-900">
-              Full Control Over Your History
+              Resilient Sync &amp; Full History Control
             </h3>
             <p className="gt-text-muted mt-2 text-sm leading-relaxed text-slate-600">
-              Only recognized gesture metadata (gesture ID, symbol, English message,
-              confidence score, and timestamp) is logged—never biometric landmark
-              templates or images. You can delete individual items or clear all history
-              at any time.
+              Internet connectivity is required for cloud account sync. If connectivity
+              drops temporarily, local gesture recognition continues and unsynced entries
+              queue safely with deduplicated UUID retries. You can delete individual items
+              or clear all history at any time.
             </p>
           </div>
+        </div>
+      </section>
+
+      {/* Live Browser & Device Capabilities Check */}
+      <section className="gt-card rounded-3xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Smartphone className="h-5 w-5 text-sky-700" aria-hidden="true" />
+            <h2 className="text-lg font-extrabold text-slate-900 sm:text-xl">
+              Current Browser &amp; Device Capabilities
+            </h2>
+          </div>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-bold ${
+              isOnline
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'bg-amber-100 text-amber-900'
+            }`}
+          >
+            {isOnline ? 'Internet Online' : 'Internet Offline'}
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          {capabilityItems.map((item) => (
+            <div
+              key={item.label}
+              className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5"
+            >
+              {item.supported ? (
+                <CheckCircle2
+                  className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600"
+                  aria-hidden="true"
+                />
+              ) : (
+                <XCircle
+                  className="mt-0.5 h-5 w-5 shrink-0 text-slate-400"
+                  aria-hidden="true"
+                />
+              )}
+              <div>
+                <p className="text-sm font-bold text-slate-900">
+                  {item.label}:{' '}
+                  <span
+                    className={
+                      item.supported ? 'text-emerald-700' : 'text-slate-600'
+                    }
+                  >
+                    {item.supported ? 'Supported' : 'Not Supported'}
+                  </span>
+                </p>
+                <p className="gt-text-muted mt-0.5 text-xs text-slate-600">
+                  {item.note}
+                </p>
+              </div>
+            </div>
+          ))}
         </div>
       </section>
 

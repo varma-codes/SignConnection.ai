@@ -299,6 +299,7 @@ export interface CommunicationHistoryRecord {
   confidence_score: number;
   created_at: string;
   storage_source?: 'local' | 'supabase';
+  sync_status?: 'synced' | 'pending' | 'failed';
 }
 
 export interface AccessibilitySettings {

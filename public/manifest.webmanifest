@@ -1,0 +1,52 @@
+{
+  "name": "AI GestureTalk — Assistive Hand Gesture Communication",
+  "short_name": "GestureTalk",
+  "description": "Mobile-first assistive communication website that recognizes hand gestures locally via camera and converts them into English text, visual symbols, and spoken voice.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0284c7",
+  "background_color": "#f8fafc",
+  "categories": ["accessibility", "communication", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Live Communication",
+      "short_name": "Live",
+      "description": "Open live camera gesture recognition",
+      "url": "/live"
+    },
+    {
+      "name": "Gesture Library",
+      "short_name": "Gestures",
+      "description": "Browse and practice 28 gestures",
+      "url": "/gestures"
+    },
+    {
+      "name": "Communication History",
+      "short_name": "History",
+      "description": "Review saved gesture messages",
+      "url": "/history"
+    }
+  ]
+}

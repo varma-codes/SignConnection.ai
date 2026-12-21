@@ -21,7 +21,8 @@ AI GestureTalk is an accessible, privacy-first assistive communication web platf
 - **Conflict Disambiguation & Temporal Motion Engine:** Combines 3D joint angles, span-normalized pairwise distances, mirror-aware directional cones, signed palm winding (`palmSign` zero-crossing), apparent palm expansion (`palmPush`), fingertip circular path tracking (`index_circle`), open-close state transitions (`emergency_sos`), top-2 near-tie ambiguity rejection, multi-frame stability, cooldown, and same-gesture hold suppression.
 - **Upgraded Gesture Library & Practice Mode:** Dynamic category counts, search, static/dynamic/favorites/recent/proposed filters, SVG hand illustrations, detailed AI rule inspection, and camera Practice Mode (speech off by default, never pollutes history).
 - **Admin Gesture Registry & Validation Console (`/admin`):** Add, edit, upload local illustrations, adjust thresholds/cooldowns, run automated synthetic + live webcam validation tests, and publish gestures. Unvalidated or edited gestures remain inactive until verified.
-- **English Text-to-Speech & History:** Built-in `SpeechSynthesis` with per-gesture voice toggle, mute/repeat controls, Guest Mode `localStorage` history, and optional Supabase PostgreSQL cloud sync with Row Level Security.
+- **Mobile-First Responsive Experience & PWA Support:** Portrait-optimized mobile camera viewport, bottom quick-tab navigation bar, 44px+ touch targets, front/rear camera switching, Fit/Full Frame toggle, haptic vibration feedback where supported, Fullscreen/expanded view, screen orientation handling, web app manifest (`public/manifest.webmanifest`), PNG app icons, and a privacy-safe static-asset Service Worker (`public/sw.js`).
+- **Shared Backend & Offline-Resilient Sync:** Built-in `SpeechSynthesis` (with mobile audio unlock), Guest Mode `localStorage` history, and optional Supabase PostgreSQL cloud sync (`communication_history`, `user_preferences`, `user_gesture_registry`) with Row Level Security and deduplicated UUID outbox retries when connectivity returns.
 
 ---
 
@@ -84,12 +85,17 @@ AI GestureTalk is an accessible, privacy-first assistive communication web platf
    ```bash
    npm run build
    ```
+4. **Cross-Browser & Mobile Responsive E2E Tests (Chrome & Edge):**
+   ```bash
+   npm run test:e2e
+   ```
 
 ---
 
-## Deployment Instructions (Vercel + GitHub)
+## Deployment Instructions (Vercel + GitHub + Supabase)
 
-1. Push the repository to GitHub.
-2. Import the repository into Vercel (`Framework Preset: Vite`, `Build Command: npm run build`, `Output Directory: dist`).
-3. Add optional Environment Variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) if enabling Supabase cloud sync.
-4. Deploy. `vercel.json` configures SPA rewrites and `application/wasm` MIME headers for `/mediapipe/wasm/*.wasm`.
+1. Apply `supabase/schema.sql` in your Supabase SQL Editor to configure `communication_history`, `user_preferences`, and `user_gesture_registry` tables with Row Level Security (RLS).
+2. Push the repository to GitHub.
+3. Import the repository into Vercel (`Framework Preset: Vite`, `Build Command: npm run build`, `Output Directory: dist`).
+4. Add optional Environment Variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) if enabling shared Supabase cloud sync. Never add `SUPABASE_SERVICE_ROLE_KEY` to frontend variables.
+5. Deploy over HTTPS (required for mobile cameras, Service Worker registration, and PWA installation). `vercel.json` configures SPA rewrites, `no-cache` headers on `/sw.js`, `application/manifest+json` for `/manifest.webmanifest`, and `application/wasm` MIME headers for `/mediapipe/wasm/*.wasm`.

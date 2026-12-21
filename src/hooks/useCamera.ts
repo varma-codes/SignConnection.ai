@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  detectOrientation,
+  type CameraPermissionState,
+} from '../services/deviceCapabilities';
 import type { CameraStatus } from '../types/gesture';
 
 export interface CameraErrorInfo {
@@ -28,7 +32,7 @@ function classifyCameraError(err: unknown): {
         description:
           'AI GestureTalk needs camera access to see your hand gestures locally in your browser. No video is ever recorded or uploaded.',
         recoveryTip:
-          'Click the camera/lock icon in your browser address bar, select "Allow" for Camera, and then tap "Try Again".',
+          'Tap the lock/camera icon in your browser address bar, select "Allow" for Camera, and then tap "Allow & Start Camera".',
       },
     };
   }
@@ -42,7 +46,7 @@ function classifyCameraError(err: unknown): {
         description:
           'We could not find a working camera connected to this device.',
         recoveryTip:
-          'Connect or enable a webcam/front camera, then tap "Retry Camera".',
+          'Connect or enable a webcam or phone camera, then tap "Start Camera".',
       },
     };
   }
@@ -56,7 +60,21 @@ function classifyCameraError(err: unknown): {
         description:
           'Another application or browser tab may currently be using your camera.',
         recoveryTip:
-          'Close other video apps (Zoom, Meet, Teams, or Camera), then tap "Retry Camera".',
+          'Close other video apps (Zoom, Meet, Teams, or Camera), then tap "Start Camera".',
+      },
+    };
+  }
+
+  if (name === 'SecurityError') {
+    return {
+      status: 'unsupported',
+      error: {
+        code: 'unsupported',
+        title: 'HTTPS is required for camera access',
+        description:
+          'Mobile and desktop browsers block camera access on insecure HTTP connections.',
+        recoveryTip:
+          'Open AI GestureTalk using HTTPS (or localhost for local development).',
       },
     };
   }
@@ -90,11 +108,21 @@ export function useCamera(options: UseCameraOptions = {}) {
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>(
     initialFacingMode,
   );
+  const [actualFacingMode, setActualFacingMode] = useState<'user' | 'environment'>(
+    initialFacingMode,
+  );
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
+  const [permissionState, setPermissionState] =
+    useState<CameraPermissionState>('unknown');
+  const [videoDimensions, setVideoDimensions] = useState<{
+    width: number;
+    height: number;
+  }>({ width: 0, height: 0 });
 
   const releaseStream = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => {
+        track.onended = null;
         try {
           track.stop();
         } catch {
@@ -113,22 +141,45 @@ export function useCamera(options: UseCameraOptions = {}) {
     if (mountedRef.current) {
       setStatus('stopped');
       setError(null);
+      setVideoDimensions({ width: 0, height: 0 });
     }
   }, [releaseStream]);
 
+  const refreshVideoInputs = useCallback(async () => {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.enumerateDevices !== 'function'
+    ) {
+      return;
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+      if (mountedRef.current) {
+        setHasMultipleCameras(videoInputs.length > 1);
+      }
+    } catch {
+      // Ignore device enumeration errors
+    }
+  }, []);
+
   const startCamera = useCallback(
-    async (overrideFacingMode?: 'user' | 'environment') => {
+    async (overrideFacingMode?: 'user' | 'environment', retryBusyCount = 0) => {
       if (
         typeof navigator === 'undefined' ||
         !navigator.mediaDevices ||
         typeof navigator.mediaDevices.getUserMedia !== 'function'
       ) {
+        const insecure =
+          typeof window !== 'undefined' && window.isSecureContext === false;
         setStatus('unsupported');
         setError({
           code: 'unsupported',
           title: 'Camera API is not supported',
-          description:
-            'Your current browser or insecure context does not support live camera access.',
+          description: insecure
+            ? 'Camera access requires a secure HTTPS connection on mobile and desktop browsers.'
+            : 'Your current browser or insecure context does not support live camera access.',
           recoveryTip:
             'Please open AI GestureTalk over HTTPS (or localhost) in a modern browser such as Chrome, Safari, Edge, or Firefox.',
         });
@@ -141,13 +192,14 @@ export function useCamera(options: UseCameraOptions = {}) {
       setError(null);
 
       try {
+        const isPortrait = detectOrientation() === 'portrait';
         let stream: MediaStream;
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: { ideal: targetFacing },
-              width: { ideal: 640 },
-              height: { ideal: 480 },
+              width: { ideal: isPortrait ? 480 : 640 },
+              height: { ideal: isPortrait ? 640 : 480 },
               frameRate: { ideal: 30, max: 30 },
             },
             audio: false,
@@ -172,26 +224,59 @@ export function useCamera(options: UseCameraOptions = {}) {
           return;
         }
 
+        const primaryTrack =
+          typeof stream.getVideoTracks === 'function'
+            ? stream.getVideoTracks()[0]
+            : typeof stream.getTracks === 'function'
+              ? stream.getTracks()[0]
+              : undefined;
+        const trackFacing =
+          typeof primaryTrack?.getSettings === 'function'
+            ? primaryTrack.getSettings().facingMode
+            : undefined;
+        const resolvedFacing: 'user' | 'environment' =
+          trackFacing === 'environment'
+            ? 'environment'
+            : trackFacing === 'user'
+              ? 'user'
+              : targetFacing;
+
+        setActualFacingMode(resolvedFacing);
+        setPermissionState('granted');
+
+        if (primaryTrack) {
+          primaryTrack.onended = () => {
+            if (!mountedRef.current) return;
+            if (streamRef.current === stream) {
+              streamRef.current = null;
+              setStatus('stopped');
+            }
+          };
+        }
+
         streamRef.current = stream;
         if (videoRef.current) {
-          videoRef.current.srcObject = stream;
+          const videoEl = videoRef.current;
+          videoEl.srcObject = stream;
+          const syncDimensions = () => {
+            if (mountedRef.current && videoEl.videoWidth > 0) {
+              setVideoDimensions({
+                width: videoEl.videoWidth,
+                height: videoEl.videoHeight,
+              });
+            }
+          };
+          videoEl.onloadedmetadata = syncDimensions;
+          videoEl.onresize = syncDimensions;
           try {
-            await videoRef.current.play();
+            await videoEl.play();
+            syncDimensions();
           } catch {
             // AutoPlay may settle on loadedmetadata
           }
         }
 
-        // Detect whether multiple video input devices exist for camera switching
-        try {
-          const devices = await navigator.mediaDevices.enumerateDevices();
-          const videoInputs = devices.filter((d) => d.kind === 'videoinput');
-          if (mountedRef.current) {
-            setHasMultipleCameras(videoInputs.length > 1);
-          }
-        } catch {
-          // Ignore device enumeration errors
-        }
+        await refreshVideoInputs();
 
         if (mountedRef.current) {
           setStatus('active');
@@ -199,12 +284,28 @@ export function useCamera(options: UseCameraOptions = {}) {
         }
       } catch (err) {
         if (!mountedRef.current) return;
+        const errName = err instanceof DOMException ? err.name : '';
+        if (
+          retryBusyCount < 1 &&
+          (errName === 'NotReadableError' || errName === 'TrackStartError')
+        ) {
+          // Hardware cameras (especially on Android & Windows Edge) can briefly hold
+          // a release lock for ~200ms right after lens switch or route transitions.
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          if (mountedRef.current) {
+            await startCamera(targetFacing, retryBusyCount + 1);
+          }
+          return;
+        }
         const classified = classifyCameraError(err);
+        if (classified.status === 'denied') {
+          setPermissionState('denied');
+        }
         setStatus(classified.status);
         setError(classified.error);
       }
     },
-    [releaseStream],
+    [refreshVideoInputs, releaseStream],
   );
 
   const switchCamera = useCallback(async () => {
@@ -215,6 +316,33 @@ export function useCamera(options: UseCameraOptions = {}) {
       await startCamera(nextMode);
     }
   }, [startCamera, status]);
+
+  useEffect(() => {
+    const mediaDevices =
+      typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    mediaDevices?.addEventListener?.('devicechange', refreshVideoInputs);
+    return () => {
+      mediaDevices?.removeEventListener?.('devicechange', refreshVideoInputs);
+    };
+  }, [refreshVideoInputs]);
+
+  // Resume video playback cleanly when returning from mobile background tab / lock screen
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        streamRef.current &&
+        videoRef.current &&
+        videoRef.current.paused
+      ) {
+        void videoRef.current.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -236,8 +364,11 @@ export function useCamera(options: UseCameraOptions = {}) {
     status,
     error,
     facingMode,
-    isMirrored: facingMode === 'user',
+    actualFacingMode,
+    isMirrored: actualFacingMode === 'user',
     hasMultipleCameras,
+    permissionState,
+    videoDimensions,
     startCamera,
     stopCamera,
     switchCamera,

@@ -113,7 +113,12 @@ export function detectHandsOnVideoFrame(
     timestampMs > lastVideoTimestamp ? timestampMs : lastVideoTimestamp + 1;
   lastVideoTimestamp = safeTimestamp;
 
-  return landmarker.detectForVideo(video, safeTimestamp);
+  try {
+    return landmarker.detectForVideo(video, safeTimestamp);
+  } catch {
+    // Gracefully absorb transient frame-read glitches during mobile camera switching or rotation
+    return null;
+  }
 }
 
 export function disposeHandLandmarker(): void {

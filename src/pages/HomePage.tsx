@@ -5,6 +5,7 @@ import {
   Camera,
   CheckCircle2,
   Cpu,
+  Download,
   History,
   Lock,
   Smartphone,
@@ -17,6 +18,7 @@ import {
   getCategoryCounts,
 } from '../data/gestures';
 import { getActiveGestures } from '../services/gestureRegistry';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import {
   GestureIllustration,
   HeroGestureIllustration,
@@ -96,19 +98,20 @@ export function HomePage() {
   const activeGestures = getActiveGestures();
   const coreGestures = activeGestures.filter((g) => g.isCoreLegacy);
   const categoryCounts = getCategoryCounts(activeGestures);
+  const { canPromptInstall, showIosInstallTip, triggerInstall } = usePwaInstall();
 
   return (
-    <div className="space-y-20 pb-16">
+    <div className="space-y-14 pb-12 sm:space-y-20 sm:pb-16">
       {/* Hero Section */}
-      <section className="relative overflow-hidden border-b border-sky-100 bg-gradient-to-b from-sky-50/90 via-white to-slate-50 pt-10 pb-16 sm:pt-14 sm:pb-20">
-        <div className="mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
-          <div className="space-y-6 lg:col-span-6">
+      <section className="relative overflow-hidden border-b border-sky-100 bg-gradient-to-b from-sky-50/90 via-white to-slate-50 pt-7 pb-12 sm:pt-14 sm:pb-20">
+        <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 sm:gap-12 sm:px-6 lg:grid-cols-12 lg:px-8">
+          <div className="space-y-5 sm:space-y-6 lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-sky-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-sky-800 shadow-xs">
               <span className="h-2 w-2 rounded-full bg-teal-600" aria-hidden="true" />
               AI-Powered Assistive Communication
             </div>
 
-            <h1 className="text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-[3.25rem] lg:leading-[1.12]">
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-[3.25rem] lg:leading-[1.12]">
               Your Hands. Your Voice.{' '}
               <span className="bg-gradient-to-r from-sky-700 to-teal-600 bg-clip-text text-transparent">
                 Your Communication.
@@ -155,6 +158,36 @@ export function HomePage() {
                 {activeGestures.length} verified gestures ({CATEGORY_ORDER.length} categories)
               </span>
             </div>
+
+            {(canPromptInstall || showIosInstallTip) && (
+              <div className="gt-card flex flex-col gap-3 rounded-2xl border border-sky-200 bg-white/95 p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+                    <Smartphone className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">
+                      Use AI GestureTalk like a mobile app
+                    </p>
+                    <p className="gt-text-muted text-xs text-slate-600">
+                      {canPromptInstall
+                        ? 'Add to your home screen for one-tap full-screen access.'
+                        : 'On iPhone/iPad Safari, tap Share then "Add to Home Screen" for app-style launch.'}
+                    </p>
+                  </div>
+                </div>
+                {canPromptInstall && (
+                  <button
+                    type="button"
+                    onClick={() => void triggerInstall()}
+                    className="gt-btn-primary inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-800"
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    Install App
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-6">

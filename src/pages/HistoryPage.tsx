@@ -4,8 +4,10 @@ import {
   AlertTriangle,
   Camera,
   Cloud,
+  CloudUpload,
   HardDrive,
   History as HistoryIcon,
+  RefreshCw,
   Search,
   Trash2,
   Volume2,
@@ -20,9 +22,12 @@ import {
   filterHistoryRecords,
   HISTORY_UPDATED_EVENT,
   listHistory,
+  migrateGuestHistoryToCloud,
+  readLocalHistory,
 } from '../services/historyStorage';
 import { useAuth } from '../context/AuthContext';
 import { useSpeech } from '../context/SpeechContext';
+import { useSync } from '../context/SyncContext';
 import { StatusBadge } from '../components/StatusBadge';
 import type { CommunicationHistoryRecord, GestureId } from '../types/gesture';
 
@@ -47,7 +52,14 @@ function formatDateAndTime(iso: string): { date: string; time: string } {
 
 export function HistoryPage() {
   const { user, isConfigured, openAuthModal } = useAuth();
-  const { speak, isSupported: speechSupported } = useSpeech();
+  const { speak, unlockMobileSpeech, isSupported: speechSupported } = useSpeech();
+  const {
+    isOnline,
+    pendingCount,
+    isSyncing,
+    retrySync,
+    reportBackendStatus,
+  } = useSync();
 
   const [records, setRecords] = useState<CommunicationHistoryRecord[]>([]);
   const [gestures, setGestures] = useState(() => getAllGestures());
@@ -56,14 +68,22 @@ export function HistoryPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [gestureFilter, setGestureFilter] = useState<'all' | GestureId>('all');
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [guestEntriesCount, setGuestEntriesCount] = useState<number>(() =>
+    readLocalHistory().length,
+  );
+  const [migratingGuest, setMigratingGuest] = useState(false);
 
   const loadRecords = useCallback(async () => {
     setLoading(true);
     const res = await listHistory(user?.id ?? null);
     setRecords(res.records);
     setWarning(res.warning ?? null);
+    setGuestEntriesCount(readLocalHistory().length);
+    if (user?.id && typeof res.backendReachable === 'boolean') {
+      reportBackendStatus(res.backendReachable, res.warning ?? null);
+    }
     setLoading(false);
-  }, [user?.id]);
+  }, [reportBackendStatus, user?.id]);
 
   useEffect(() => {
     void loadRecords();
@@ -107,8 +127,21 @@ export function HistoryPage() {
     }
   };
 
+  const handleMigrateGuestHistory = async () => {
+    if (!user?.id) return;
+    setMigratingGuest(true);
+    const res = await migrateGuestHistoryToCloud(user.id);
+    setMigratingGuest(false);
+    if (res.error) {
+      setWarning(res.error);
+    } else {
+      setGuestEntriesCount(0);
+      await loadRecords();
+    }
+  };
+
   return (
-    <div className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:space-y-8 sm:px-6 sm:py-8 lg:px-8">
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div>
@@ -116,7 +149,7 @@ export function HistoryPage() {
             <HistoryIcon className="h-3.5 w-3.5" aria-hidden="true" />
             Text Logs Only • Zero Video Stored
           </div>
-          <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+          <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
             Communication History
           </h1>
           <p className="gt-text-muted mt-1 text-sm text-slate-600 sm:text-base">
@@ -124,7 +157,7 @@ export function HistoryPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {user ? (
             <StatusBadge tone="teal">
               <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
@@ -137,11 +170,26 @@ export function HistoryPage() {
             </StatusBadge>
           )}
 
+          {user && pendingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void retrySync()}
+              disabled={!isOnline || isSyncing}
+              className="gt-btn-secondary inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {isSyncing ? 'Syncing...' : `Retry Sync (${pendingCount})`}
+            </button>
+          )}
+
           {!user && isConfigured && (
             <button
               type="button"
               onClick={openAuthModal}
-              className="gt-btn-secondary min-h-[42px] rounded-xl border border-sky-200 bg-white px-3.5 py-2 text-xs font-bold text-sky-800 hover:bg-sky-50"
+              className="gt-btn-secondary min-h-[44px] rounded-xl border border-sky-200 bg-white px-4 py-2 text-xs font-bold text-sky-800 hover:bg-sky-50"
             >
               Sign In for Cloud Sync
             </button>
@@ -156,6 +204,34 @@ export function HistoryPage() {
         >
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
           <span>{warning}</span>
+        </div>
+      )}
+
+      {/* Optional Guest -> Account Migration Prompt */}
+      {user && guestEntriesCount > 0 && (
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <CloudUpload className="mt-0.5 h-5 w-5 shrink-0 text-sky-700" aria-hidden="true" />
+            <div>
+              <p className="font-bold">
+                {guestEntriesCount} local Guest Mode message
+                {guestEntriesCount === 1 ? '' : 's'} found on this device
+              </p>
+              <p className="text-xs text-sky-900">
+                Upload them safely to your shared account so they appear across all your
+                devices.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={migratingGuest || !isOnline}
+            onClick={() => void handleMigrateGuestHistory()}
+            className="gt-btn-primary inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-800 disabled:opacity-50"
+          >
+            <CloudUpload className="h-4 w-4" aria-hidden="true" />
+            {migratingGuest ? 'Syncing...' : 'Sync Guest History to Account'}
+          </button>
         </div>
       )}
 
@@ -186,17 +262,19 @@ export function HistoryPage() {
                       </p>
                       <p className="gt-text-muted mt-1 text-xs text-slate-500">
                         {date} at {time}
+                        {item.sync_status === 'pending' && ' • Queued for sync'}
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={!speechSupported}
-                    onClick={() =>
-                      speak(item.recognized_message, { unmuteIfMuted: true })
-                    }
+                    onClick={() => {
+                      unlockMobileSpeech();
+                      speak(item.recognized_message, { unmuteIfMuted: true });
+                    }}
                     aria-label={`Speak ${item.recognized_message}`}
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-sky-50 text-sky-700 hover:bg-sky-100 disabled:opacity-45"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-sky-50 text-sky-700 hover:bg-sky-100 disabled:opacity-45"
                   >
                     <Volume2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -270,7 +348,7 @@ export function HistoryPage() {
           Loading communication history...
         </div>
       ) : records.length === 0 ? (
-        <div className="gt-card rounded-3xl border border-slate-200 bg-white p-12 text-center shadow-xs">
+        <div className="gt-card rounded-3xl border border-slate-200 bg-white p-10 text-center shadow-xs sm:p-12">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-50 text-sky-700">
             <HistoryIcon className="h-8 w-8" aria-hidden="true" />
           </div>
@@ -304,16 +382,16 @@ export function HistoryPage() {
               return (
                 <li
                   key={item.id}
-                  className="flex flex-col justify-between gap-4 p-4 transition hover:bg-slate-50/70 sm:flex-row sm:items-center sm:px-6"
+                  className="flex flex-col justify-between gap-3.5 p-4 transition hover:bg-slate-50/70 sm:flex-row sm:items-center sm:px-6"
                 >
-                  <div className="flex items-start gap-4">
+                  <div className="flex items-start gap-3.5 sm:gap-4">
                     <span
                       className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-sky-50 text-2xl"
                       aria-hidden="true"
                     >
                       {item.gesture_symbol}
                     </span>
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <p className="text-base font-extrabold text-slate-900 sm:text-lg">
                         &ldquo;{item.recognized_message}&rdquo;
                       </p>
@@ -326,19 +404,25 @@ export function HistoryPage() {
                         </span>
                         <span>{date}</span>
                         <span>{time}</span>
+                        {item.sync_status === 'pending' && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                            Queued for sync
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 self-end sm:self-center">
+                  <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
                     <button
                       type="button"
                       disabled={!speechSupported}
-                      onClick={() =>
-                        speak(item.recognized_message, { unmuteIfMuted: true })
-                      }
+                      onClick={() => {
+                        unlockMobileSpeech();
+                        speak(item.recognized_message, { unmuteIfMuted: true });
+                      }}
                       aria-label={`Speak ${item.recognized_message}`}
-                      className="gt-btn-secondary inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-sky-50 disabled:opacity-45"
+                      className="gt-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-sky-50 disabled:opacity-45"
                     >
                       <Volume2 className="h-4 w-4 text-sky-700" aria-hidden="true" />
                       Speak
@@ -348,7 +432,7 @@ export function HistoryPage() {
                       type="button"
                       onClick={() => void handleDeleteOne(item.id)}
                       aria-label={`Delete message ${item.recognized_message}`}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                       Delete
@@ -364,13 +448,13 @@ export function HistoryPage() {
       {/* Clear All Confirmation Modal */}
       {confirmClearOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="clear-confirm-title"
           aria-describedby="clear-confirm-desc"
         >
-          <div className="gt-card w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+          <div className="gt-card gt-safe-bottom w-full max-w-md rounded-t-3xl border border-slate-200 bg-white p-6 shadow-2xl sm:rounded-2xl">
             <h2
               id="clear-confirm-title"
               className="text-lg font-extrabold text-slate-900"

@@ -34,7 +34,7 @@ import type { GestureCategory, GestureDefinition, GestureId } from '../types/ges
 type LibraryModeFilter = 'all' | 'static' | 'dynamic' | 'favorites' | 'recent' | 'proposed';
 
 export function GestureLibraryPage() {
-  const { speak, isSupported: speechSupported } = useSpeech();
+  const { speak, unlockMobileSpeech, isSupported: speechSupported } = useSpeech();
 
   const [allGestures, setAllGestures] = useState<GestureDefinition[]>(() =>
     getAllGestures(),
@@ -317,7 +317,7 @@ export function GestureLibraryPage() {
           </div>
 
           <div
-            className="flex flex-wrap items-center gap-1.5"
+            className="gt-no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible"
             role="group"
             aria-label="Filter by recognition type or status"
           >
@@ -339,7 +339,7 @@ export function GestureLibraryPage() {
                 type="button"
                 onClick={() => setModeFilter(opt.id)}
                 aria-pressed={modeFilter === opt.id}
-                className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                className={`min-h-[42px] shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                   modeFilter === opt.id
                     ? opt.id === 'proposed'
                       ? 'bg-amber-700 text-white'
@@ -354,7 +354,7 @@ export function GestureLibraryPage() {
         </div>
 
         <div
-          className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3"
+          className="gt-no-scrollbar flex items-center gap-2 overflow-x-auto border-t border-slate-100 pt-3 pb-1 sm:flex-wrap sm:overflow-visible"
           role="group"
           aria-label="Filter gestures by category"
         >
@@ -366,7 +366,7 @@ export function GestureLibraryPage() {
                 type="button"
                 onClick={() => setSelectedCategory(cat.id)}
                 aria-pressed={active}
-                className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
+                className={`min-h-[44px] shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
                   active
                     ? 'bg-sky-700 text-white shadow-xs'
                     : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
@@ -450,7 +450,7 @@ export function GestureLibraryPage() {
                             : `Add ${gesture.name} to favorites`
                         }
                         aria-pressed={isFav}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-amber-500"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-amber-500"
                       >
                         <Star
                           className={`h-4 w-4 ${
@@ -533,12 +533,12 @@ export function GestureLibraryPage() {
       {/* Gesture Detail View Modal */}
       {detailGesture && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="detail-modal-title"
         >
-          <div className="gt-card max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
+          <div className="gt-card gt-safe-bottom max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
               <div className="flex items-center gap-3">
                 <span className="text-4xl" aria-hidden="true">
@@ -598,10 +598,11 @@ export function GestureLibraryPage() {
                     <button
                       type="button"
                       disabled={!speechSupported}
-                      onClick={() =>
-                        speak(detailGesture.message, { unmuteIfMuted: true })
-                      }
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white px-3 py-1 text-xs font-bold text-sky-700 shadow-2xs hover:bg-sky-100 disabled:opacity-50"
+                      onClick={() => {
+                        unlockMobileSpeech();
+                        speak(detailGesture.message, { unmuteIfMuted: true });
+                      }}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white px-3.5 py-1.5 text-xs font-bold text-sky-700 shadow-2xs hover:bg-sky-100 disabled:opacity-50"
                     >
                       <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                       Hear Message

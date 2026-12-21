@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
+import { clearUserCloudCache } from '../services/historyStorage';
 
 interface AuthContextValue {
   user: User | null;
@@ -77,6 +78,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     if (!supabase) return;
+    if (user?.id) {
+      clearUserCloudCache(user.id);
+    }
     await supabase.auth.signOut();
     setUser(null);
   };
