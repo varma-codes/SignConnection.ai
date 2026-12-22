@@ -35,12 +35,13 @@ export function AppShell() {
 }
 
 export default function App() {
+  const routerBasename = import.meta.env.BASE_URL.replace(/\/+$/, '') || '/';
   return (
     <AccessibilityProvider>
       <AuthProvider>
         <SpeechProvider>
           <SyncProvider>
-            <BrowserRouter>
+            <BrowserRouter basename={routerBasename}>
               <AppShell />
             </BrowserRouter>
           </SyncProvider>

@@ -80,9 +80,10 @@ export function registerPwaServiceWorker(): void {
   // Skip registration during automated unit/JSDOM runs or Vite dev HMR if unsupported
   if (import.meta.env.DEV) return;
 
+  const baseUrl = import.meta.env.BASE_URL || '/';
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js', { scope: '/' })
+      .register(`${baseUrl}sw.js`, { scope: baseUrl })
       .catch(() => {
         // Ignore service worker registration errors in restricted browsers/private mode
       });

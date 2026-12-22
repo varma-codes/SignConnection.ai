@@ -1,26 +1,42 @@
 /* AI GestureTalk Privacy-First Service Worker
  * Caches ONLY static application shell, icons, and local MediaPipe model/WASM assets.
+ * Supports both root hosting (/) and GitHub Pages subpath hosting (/SignConnection.ai/).
  * NEVER caches Supabase API responses, user authentication tokens, communication history,
  * or camera/media streams.
  */
 
-const CACHE_VERSION = 'aigesturetalk-static-v1';
-const APP_SHELL_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.webmanifest',
-  '/favicon.svg',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-];
+const CACHE_VERSION = 'aigesturetalk-static-v2';
+
+function getBasePath() {
+  try {
+    const scopePath = new URL(self.registration.scope).pathname;
+    return scopePath.endsWith('/') ? scopePath : `${scopePath}/`;
+  } catch {
+    return '/';
+  }
+}
+
+function withBase(relPath) {
+  const base = getBasePath();
+  return `${base}${relPath.replace(/^\/+/, '')}`;
+}
 
 self.addEventListener('install', (event) => {
+  const appShellAssets = [
+    getBasePath(),
+    withBase('index.html'),
+    withBase('manifest.webmanifest'),
+    withBase('favicon.svg'),
+    withBase('icons/icon-192.png'),
+    withBase('icons/icon-512.png'),
+  ];
+
   event.waitUntil(
     caches
       .open(CACHE_VERSION)
       .then((cache) =>
         Promise.allSettled(
-          APP_SHELL_ASSETS.map((asset) => cache.add(asset)),
+          appShellAssets.map((asset) => cache.add(asset)),
         ),
       )
       .then(() => self.skipWaiting()),
@@ -50,12 +66,12 @@ self.addEventListener('message', (event) => {
 
 function isStaticAssetPath(pathname) {
   return (
-    pathname.startsWith('/assets/') ||
-    pathname.startsWith('/mediapipe/') ||
-    pathname.startsWith('/models/') ||
-    pathname.startsWith('/icons/') ||
-    pathname === '/favicon.svg' ||
-    pathname === '/manifest.webmanifest'
+    pathname.startsWith(withBase('assets/')) ||
+    pathname.startsWith(withBase('mediapipe/')) ||
+    pathname.startsWith(withBase('models/')) ||
+    pathname.startsWith(withBase('icons/')) ||
+    pathname === withBase('favicon.svg') ||
+    pathname === withBase('manifest.webmanifest')
   );
 }
 
@@ -79,16 +95,17 @@ self.addEventListener('fetch', (event) => {
 
   // SPA navigation: network-first with cached app shell fallback
   if (req.mode === 'navigate') {
+    const indexKey = withBase('index.html');
     event.respondWith(
       fetch(req)
         .then((response) => {
           if (response && response.ok && response.type === 'basic') {
             const copy = response.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put('/index.html', copy));
+            caches.open(CACHE_VERSION).then((cache) => cache.put(indexKey, copy));
           }
           return response;
         })
-        .catch(() => caches.match('/index.html')),
+        .catch(() => caches.match(indexKey)),
     );
     return;
   }

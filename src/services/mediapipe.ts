@@ -4,13 +4,15 @@ import {
   type HandLandmarkerResult,
 } from '@mediapipe/tasks-vision';
 
+const BASE_URL = import.meta.env.BASE_URL || '/';
+
 const DEFAULT_LOCAL_WASM =
-  import.meta.env.VITE_MEDIAPIPE_WASM_PATH || '/mediapipe/wasm';
+  import.meta.env.VITE_MEDIAPIPE_WASM_PATH || `${BASE_URL}mediapipe/wasm`;
 const FALLBACK_CDN_WASM =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
 
 const DEFAULT_LOCAL_MODEL =
-  import.meta.env.VITE_HAND_LANDMARKER_MODEL_PATH || '/models/hand_landmarker.task';
+  import.meta.env.VITE_HAND_LANDMARKER_MODEL_PATH || `${BASE_URL}models/hand_landmarker.task`;
 const FALLBACK_CDN_MODEL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 

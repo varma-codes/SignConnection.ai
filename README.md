@@ -92,7 +92,15 @@ AI GestureTalk is an accessible, privacy-first assistive communication web platf
 
 ---
 
-## Deployment Instructions (Vercel + GitHub + Supabase)
+## Deployment Instructions
+
+### Option 1: GitHub Pages (Included Workflow)
+The workflow in `.github/workflows/deploy-pages.yml` builds and deploys the website automatically on pushes to `main` for **`https://varma-codes.github.io/SignConnection.ai/`** (served over HTTPS, supporting mobile camera access and PWA installation):
+1. In your GitHub repository, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions** (if not auto-enabled by the workflow).
+2. *(Optional for Cloud Sync)* Under **Settings → Secrets and variables → Actions → Variables**, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (never add `SUPABASE_SERVICE_ROLE_KEY`).
+3. Push to `main` (or trigger **Actions → Deploy AI GestureTalk to GitHub Pages → Run workflow**). Deep-link SPA navigation (`/live`, `/gestures`, `/history`, `/admin`, `/about`) is handled via `404.html`, and Vite `VITE_BASE_PATH` aligns MediaPipe WASM, model, manifest, and Service Worker paths under `/SignConnection.ai/`.
+
+### Option 2: Vercel + GitHub + Supabase
 
 1. Apply `supabase/schema.sql` in your Supabase SQL Editor to configure `communication_history`, `user_preferences`, and `user_gesture_registry` tables with Row Level Security (RLS).
 2. Push the repository to GitHub.
